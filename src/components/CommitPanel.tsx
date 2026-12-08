@@ -1,0 +1,130 @@
+import { commands } from "../bindings";
+import { fullDate, initials, personColor, relativeTime, shortOid, splitPath } from "../lib/format";
+import type { CommitDetails, FileChange } from "../lib/types";
+import { useAsync } from "../lib/useAsync";
+
+export type FileMode = "diff" | "file" | "history" | "blame";
+
+interface Props {
+  sessionId: number;
+  oid: string;
+  onSelectOid: (oid: string) => void;
+  onOpenFile: (file: FileChange, mode: FileMode) => void;
+  openPath: string | null;
+}
+
+const STATUS: Record<FileChange["status"], [string, string]> = {
+  added: ["A", "added"],
+  modified: ["M", "modified"],
+  deleted: ["D", "deleted"],
+  renamed: ["R", "renamed"],
+  copied: ["C", "copied"],
+};
+
+export function CommitPanel({ sessionId, oid, onSelectOid, onOpenFile, openPath }: Props) {
+  const { data, error, loading } = useAsync<CommitDetails>(`${sessionId}:${oid}`, () =>
+    commands.commitDetails(sessionId, oid),
+  );
+
+  if (error) return <p className="error">{error}</p>;
+  if (loading || !data) return <p className="hint">Loading…</p>;
+
+  const { author, committer } = data;
+  const sameCommitter = author.email === committer.email && author.time === committer.time;
+
+  return (
+    <div className="commit-panel">
+      <h3 className="commit-summary">{data.summary}</h3>
+      {data.body && <pre className="commit-body">{data.body}</pre>}
+
+      <div className="commit-person">
+        <span className="avatar large" style={{ background: personColor(author.email) }}>
+          {initials(author.name)}
+        </span>
+        <div>
+          <div>
+            <strong>{author.name}</strong> <span className="muted">{author.email}</span>
+          </div>
+          <div className="muted" title={fullDate(author.time)}>
+            authored {relativeTime(author.time)}
+            {!sameCommitter && ` · committed by ${committer.name} ${relativeTime(committer.time)}`}
+          </div>
+        </div>
+      </div>
+
+      <dl className="commit-meta">
+        <dt>Commit</dt>
+        <dd>
+          <code>{shortOid(data.oid)}</code>
+          <button
+            className="link"
+            title="Copy full SHA"
+            onClick={() => navigator.clipboard?.writeText(data.oid)}
+          >
+            copy
+          </button>
+        </dd>
+        {data.parents.length > 0 && (
+          <>
+            <dt>{data.parents.length > 1 ? "Parents" : "Parent"}</dt>
+            <dd>
+              {data.parents.map((p) => (
+                <button key={p} className="link mono" onClick={() => onSelectOid(p)}>
+                  {shortOid(p)}
+                </button>
+              ))}
+            </dd>
+          </>
+        )}
+      </dl>
+
+      <h4 className="files-title">
+        {data.files.length} changed file{data.files.length === 1 ? "" : "s"}
+        {data.parents.length > 1 && <span className="muted"> (vs. first parent)</span>}
+      </h4>
+      <ul className="file-list">
+        {data.files.map((file) => {
+          const [dir, name] = splitPath(file.path);
+          const [letter, cls] = STATUS[file.status];
+          return (
+            <li
+              key={file.path}
+              className={file.path === openPath ? "selected" : undefined}
+              onClick={() => onOpenFile(file, "diff")}
+              title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
+            >
+              <span className={`status ${cls}`}>{letter}</span>
+              {/* RTL truncates the start of long paths; <bdi> keeps the text itself LTR. */}
+              <span className="file-path">
+                <bdi>
+                  <span className="muted">{dir}</span>
+                  {name}
+                </bdi>
+              </span>
+              <span className="file-actions">
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenFile(file, "history");
+                  }}
+                >
+                  History
+                </button>
+                {file.status !== "deleted" && (
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenFile(file, "blame");
+                    }}
+                  >
+                    Blame
+                  </button>
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}

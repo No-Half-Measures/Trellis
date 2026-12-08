@@ -15,5 +15,7 @@ export default tseslint.config(
       prettier,
     ],
     languageOptions: { globals: globals.browser },
+    // Only relevant to React Compiler, which this app does not use.
+    rules: { "react-hooks/incompatible-library": "off" },
   },
 );

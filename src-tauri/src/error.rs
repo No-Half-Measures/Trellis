@@ -20,6 +20,25 @@ pub enum ErrorKind {
     Internal,
 }
 
+impl IpcError {
+    pub fn internal(message: impl Into<String>) -> Self {
+        Self {
+            kind: ErrorKind::Internal,
+            message: message.into(),
+            stderr: None,
+        }
+    }
+
+    /// Git was missing or too old at startup; `message` says which.
+    pub fn git_unavailable(message: String) -> Self {
+        Self {
+            kind: ErrorKind::GitNotFound,
+            message,
+            stderr: None,
+        }
+    }
+}
+
 impl From<git_core::Error> for IpcError {
     fn from(err: git_core::Error) -> Self {
         use git_core::Error as E;

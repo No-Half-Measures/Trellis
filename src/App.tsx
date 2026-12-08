@@ -1,76 +1,115 @@
-import { FormEvent, useEffect, useState } from "react";
-import { commands, type IpcError_Serialize, type RepoSummary_Serialize } from "./bindings";
+import { useEffect, useRef, useState } from "react";
+import { commands } from "./bindings";
+import { RepoView } from "./components/RepoView";
+import { Welcome } from "./components/Welcome";
+import type { OpenedRepo } from "./lib/types";
+import { errorMessage } from "./lib/format";
+import { useAsync } from "./lib/useAsync";
 import "./App.css";
 
 export default function App() {
-  const [gitVersion, setGitVersion] = useState<string>();
-  const [path, setPath] = useState("");
-  const [repo, setRepo] = useState<RepoSummary_Serialize>();
-  const [error, setError] = useState<string>();
+  const [tabs, setTabs] = useState<OpenedRepo[]>([]);
+  // `null` shows the welcome page.
+  const [active, setActive] = useState<number | null>(null);
+  const git = useAsync("git", () => commands.gitInfo());
+  const [startupError, setStartupError] = useState<string | null>(null);
+  const startupDone = useRef(false);
+
+  const onOpened = (repo: OpenedRepo) => {
+    // Opening a repo that already has a tab switches to it instead.
+    const existing = tabs.find((t) => t.path === repo.path);
+    if (existing) {
+      commands.closeRepo(repo.sessionId);
+      setActive(existing.sessionId);
+      return;
+    }
+    setTabs((t) => [...t, repo]);
+    setActive(repo.sessionId);
+  };
 
   useEffect(() => {
-    commands.gitInfo().then(
-      (info) => setGitVersion(info.version),
-      (e) => setError(errorMessage(e)),
-    );
+    // Guard against StrictMode's double effect run opening tabs twice.
+    if (startupDone.current) return;
+    startupDone.current = true;
+    commands.startupPaths().then(async (paths) => {
+      for (const path of paths) {
+        try {
+          const repo = await commands.openRepo(path);
+          setTabs((t) => [...t, repo]);
+          setActive(repo.sessionId);
+        } catch (err) {
+          setStartupError(errorMessage(err));
+        }
+      }
+    });
   }, []);
 
-  async function onOpen(e: FormEvent) {
-    e.preventDefault();
-    setError(undefined);
-    try {
-      setRepo(await commands.openRepo(path));
-    } catch (err) {
-      setRepo(undefined);
-      setError(errorMessage(err));
-    }
-  }
+  const closeTab = (id: number) => {
+    commands.closeRepo(id);
+    const remaining = tabs.filter((t) => t.sessionId !== id);
+    setTabs(remaining);
+    if (active === id) setActive(remaining[remaining.length - 1]?.sessionId ?? null);
+  };
 
-  const head = repo?.head;
+  const current = tabs.find((t) => t.sessionId === active);
 
   return (
     <div className="app">
-      <header className="toolbar">
-        <form onSubmit={onOpen} className="open-form">
-          <input
-            value={path}
-            onChange={(e) => setPath(e.currentTarget.value)}
-            placeholder="Path to a repository"
-            aria-label="Repository path"
-          />
-          <button type="submit" disabled={!path}>
-            Open
-          </button>
-        </form>
-      </header>
-
-      <aside className="sidebar">
-        <h2>Local</h2>
-        {head && <div className="ref">{head.branch ?? "(detached HEAD)"}</div>}
-      </aside>
-
-      <main className="graph">
-        {error && <p className="error">{error}</p>}
-        {head && (
-          <div className="commit-row">
-            <span className="node" />
-            <span className="subject">{head.summary ?? "No commits yet"}</span>
-            <code className="oid">{head.oid?.slice(0, 7)}</code>
+      <nav className="tabs" aria-label="Open repositories">
+        {tabs.map((t) => (
+          <div
+            key={t.sessionId}
+            className={`tab${t.sessionId === active ? " active" : ""}`}
+            title={t.path}
+            onClick={() => setActive(t.sessionId)}
+            onAuxClick={(e) => e.button === 1 && closeTab(t.sessionId)}
+          >
+            <span>{t.name}</span>
+            <button
+              className="tab-close"
+              aria-label={`Close ${t.name}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                closeTab(t.sessionId);
+              }}
+            >
+              ✕
+            </button>
           </div>
+        ))}
+        <button
+          className={`tab new${active === null ? " active" : ""}`}
+          onClick={() => setActive(null)}
+          title="Open, clone or create a repository"
+        >
+          +
+        </button>
+      </nav>
+
+      <div className="content">
+        {tabs.map((t) => (
+          <RepoView key={t.sessionId} repo={t} active={t.sessionId === active} />
+        ))}
+        {!current && (
+          <>
+            {startupError && <p className="error">{startupError}</p>}
+            <Welcome onOpened={onOpened} />
+          </>
         )}
-        {!repo && !error && <p className="hint">Open a repository to see its history.</p>}
-      </main>
+      </div>
 
-      <aside className="details">
-        <h2>Details</h2>
-        {repo && <p className="path">{repo.workdir ?? repo.gitDir}</p>}
-      </aside>
-
-      <footer className="statusbar">{gitVersion ? `git ${gitVersion}` : "Locating git…"}</footer>
+      <footer className="statusbar">
+        <span>{current ? current.path : ""}</span>
+        <span>
+          {git.error ? (
+            <span className="error-text">{git.error}</span>
+          ) : git.data ? (
+            `git ${git.data.version}`
+          ) : (
+            "Locating git…"
+          )}
+        </span>
+      </footer>
     </div>
   );
-}
-
-function errorMessage(err: unknown): string {
-  return (err as Partial<IpcError_Serialize>)?.message ?? String(err);
 }

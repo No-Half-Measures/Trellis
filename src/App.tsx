@@ -1,25 +1,28 @@
 import { FormEvent, useEffect, useState } from "react";
-import { gitInfo, openRepo, RepoSummary } from "./lib/ipc";
+import { commands, type IpcError_Serialize, type RepoSummary_Serialize } from "./bindings";
 import "./App.css";
 
 export default function App() {
   const [gitVersion, setGitVersion] = useState<string>();
   const [path, setPath] = useState("");
-  const [repo, setRepo] = useState<RepoSummary>();
+  const [repo, setRepo] = useState<RepoSummary_Serialize>();
   const [error, setError] = useState<string>();
 
   useEffect(() => {
-    gitInfo().then((info) => setGitVersion(info.version), (e) => setError(String(e)));
+    commands.gitInfo().then(
+      (info) => setGitVersion(info.version),
+      (e) => setError(errorMessage(e)),
+    );
   }, []);
 
   async function onOpen(e: FormEvent) {
     e.preventDefault();
     setError(undefined);
     try {
-      setRepo(await openRepo(path));
+      setRepo(await commands.openRepo(path));
     } catch (err) {
       setRepo(undefined);
-      setError(String(err));
+      setError(errorMessage(err));
     }
   }
 
@@ -66,4 +69,8 @@ export default function App() {
       <footer className="statusbar">{gitVersion ? `git ${gitVersion}` : "Locating git…"}</footer>
     </div>
   );
+}
+
+function errorMessage(err: unknown): string {
+  return (err as Partial<IpcError_Serialize>)?.message ?? String(err);
 }

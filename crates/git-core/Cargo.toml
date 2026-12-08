@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 gix = "0.91"
 serde.workspace = true
+specta.workspace = true
 thiserror.workspace = true
 which = "8"
 

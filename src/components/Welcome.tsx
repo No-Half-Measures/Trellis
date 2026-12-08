@@ -3,6 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { FormEvent, useState } from "react";
 import { commands } from "../bindings";
 import { errorMessage } from "../lib/format";
+import { nextOpId } from "../lib/network";
 import type { OpenedRepo, Progress } from "../lib/types";
 import { useAsync } from "../lib/useAsync";
 
@@ -96,23 +97,26 @@ function CloneForm({ onOpened }: Props) {
   const [parent, setParent] = useState("");
   const [name, setName] = useState("");
   const [progress, setProgress] = useState<Progress | null>(null);
-  const [busy, setBusy] = useState(false);
+  /** The running clone, which can be cancelled. */
+  const [opId, setOpId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const folder = name || repoNameFromUrl(url);
   const dest = parent && folder ? `${parent.replace(/[/\\]+$/, "")}\\${folder}` : "";
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    setBusy(true);
+    const op = nextOpId();
+    setOpId(op);
     setError(null);
     const channel = new Channel<Progress>();
     channel.onmessage = setProgress;
     try {
-      onOpened(await commands.cloneRepo(url.trim(), dest, channel));
+      onOpened(await commands.cloneRepo(op, url.trim(), dest, channel));
     } catch (err) {
-      setError(errorMessage(err));
+      const e = err as { kind?: string } | undefined;
+      if (e?.kind !== "cancelled") setError(errorMessage(err));
     } finally {
-      setBusy(false);
+      setOpId(null);
       setProgress(null);
     }
   };
@@ -160,9 +164,15 @@ function CloneForm({ onOpened }: Props) {
         </div>
       )}
       {error && <pre className="error">{error}</pre>}
-      <button type="submit" disabled={busy || !url.trim() || !dest}>
-        {busy ? "Cloning…" : "Clone"}
-      </button>
+      {opId === null ? (
+        <button type="submit" disabled={!url.trim() || !dest}>
+          Clone
+        </button>
+      ) : (
+        <button type="button" onClick={() => void commands.cancelOp(opId)}>
+          Cancel clone
+        </button>
+      )}
     </form>
   );
 }

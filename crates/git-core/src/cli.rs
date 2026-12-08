@@ -1,8 +1,11 @@
 use std::ffi::{OsStr, OsString};
 use std::fmt;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::{Arc, Mutex};
+
+use serde::Serialize;
 
 use crate::error::{Error, Result};
 
@@ -119,6 +122,172 @@ impl Git {
     }
 }
 
+/// Progress of a long-running command, parsed from git's `--progress` output.
+#[derive(Debug, Clone, Serialize, specta::Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Progress {
+    /// e.g. `Receiving objects`.
+    pub phase: String,
+    pub percent: Option<u8>,
+}
+
+/// Cancels a running command (and its child processes, such as
+/// `git-remote-https` or `ssh`). Cloning shares the same token.
+#[derive(Debug, Clone, Default)]
+pub struct Cancel(Arc<Mutex<CancelState>>);
+
+#[derive(Debug, Default)]
+struct CancelState {
+    cancelled: bool,
+    pid: Option<u32>,
+}
+
+impl Cancel {
+    pub fn cancel(&self) {
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        state.cancelled = true;
+        if let Some(pid) = state.pid {
+            kill_tree(pid);
+        }
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).cancelled
+    }
+
+    fn set_pid(&self, pid: Option<u32>) -> bool {
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        state.pid = pid;
+        !state.cancelled
+    }
+}
+
+/// Kills `pid` and every process it started.
+fn kill_tree(pid: u32) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = Command::new("kill").arg(pid.to_string()).status();
+    }
+}
+
+impl Git {
+    /// Runs a long command with `--progress` output, reporting progress lines
+    /// and returning the other stderr lines (e.g. push results). Stops with
+    /// [`Error::Cancelled`] when `cancel` fires.
+    pub(crate) fn run_progress<I, S>(
+        &self,
+        cwd: &Path,
+        args: I,
+        cancel: &Cancel,
+        mut on_progress: impl FnMut(Progress),
+    ) -> Result<String>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        let args: Vec<OsString> = args.into_iter().map(|a| a.as_ref().to_owned()).collect();
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let mut child = self
+            .command(cwd)
+            .args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        if !cancel.set_pid(Some(child.id())) {
+            kill_tree(child.id());
+        }
+        let mut stdout = child.stdout.take().expect("piped stdout");
+        let reader = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = stdout.read_to_end(&mut buf);
+            buf
+        });
+
+        let mut stderr = child.stderr.take().expect("piped stderr");
+        let mut log = String::new();
+        let mut line = Vec::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            let n = match stderr.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => n,
+            };
+            for &b in &buf[..n] {
+                if b == b'\r' || b == b'\n' {
+                    let text = String::from_utf8_lossy(&line).into_owned();
+                    if let Some(p) = parse_progress(&text) {
+                        on_progress(p);
+                    } else if !text.trim().is_empty() {
+                        log.push_str(&text);
+                        log.push('\n');
+                    }
+                    line.clear();
+                } else {
+                    line.push(b);
+                }
+            }
+        }
+        if !line.is_empty() {
+            log.push_str(&String::from_utf8_lossy(&line));
+        }
+        let status = child.wait()?;
+        cancel.set_pid(None);
+        let stdout = reader.join().unwrap_or_default();
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let mut output = String::from_utf8_lossy(&stdout).trim().to_owned();
+        if !log.trim().is_empty() {
+            if !output.is_empty() {
+                output.push('\n');
+            }
+            output.push_str(log.trim());
+        }
+        if !status.success() {
+            return Err(Error::Command {
+                args: args
+                    .iter()
+                    .map(|a| a.to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                status: status.to_string(),
+                stderr: output,
+            });
+        }
+        Ok(output)
+    }
+}
+
+/// Parses lines like `Receiving objects:  42% (420/1000), 1.2 MiB | 3 MiB/s`.
+pub(crate) fn parse_progress(line: &str) -> Option<Progress> {
+    let line = line.strip_prefix("remote: ").unwrap_or(line);
+    let (phase, rest) = line.split_once(':')?;
+    if phase.is_empty() || !phase.chars().all(|c| c.is_ascii_alphabetic() || c == ' ') {
+        return None;
+    }
+    let percent = rest
+        .trim_start()
+        .split_once('%')
+        .and_then(|(p, _)| p.trim().parse().ok());
+    percent.map(|p| Progress {
+        phase: phase.trim().to_owned(),
+        percent: Some(p),
+    })
+}
+
 /// Error for a failed git invocation. Some commands (e.g. `commit` with
 /// nothing staged) explain themselves on stdout, so fall back to it.
 pub(crate) fn command_error(args: &[OsString], out: &Output) -> Error {
@@ -143,11 +312,13 @@ fn base_command(path: &Path) -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
     cmd
 }
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[cfg(test)]
 mod tests {
@@ -168,5 +339,22 @@ mod tests {
             Some(GitVersion(2, 45, 0))
         );
         assert_eq!(GitVersion::parse("nope"), None);
+    }
+
+    #[test]
+    fn parses_progress_lines() {
+        assert_eq!(
+            parse_progress("Receiving objects:  42% (420/1000), 1.2 MiB | 3 MiB/s"),
+            Some(Progress {
+                phase: "Receiving objects".into(),
+                percent: Some(42)
+            })
+        );
+        assert_eq!(
+            parse_progress("remote: Counting objects: 100% (5/5), done.").map(|p| p.phase),
+            Some("Counting objects".into())
+        );
+        assert_eq!(parse_progress("Cloning into 'x'..."), None);
+        assert_eq!(parse_progress("fatal: repository not found"), None);
     }
 }

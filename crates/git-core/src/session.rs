@@ -2,13 +2,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
 use crate::branch::{self, CheckoutTarget};
-use crate::cli::Git;
+use crate::cli::{Cancel, Git, Progress};
 use crate::commit::{self, BlobContent, CommitDetails, FileDiff};
 use crate::error::{Error, Result};
 use crate::history::{CommitGraph, GraphOptions, GraphRow, GraphSummary};
 use crate::log::{self, Blame, FileHistoryEntry};
 use crate::patch::{self, DiffSide, HunkSelection, LineAction, WorkingDiff};
 use crate::refs::{self, RefList};
+use crate::remote::{self, PullMode, PushOptions, Remote};
 use crate::repo::{self, RepoSummary};
 use crate::sequence::{self, MergeMode, OpControl, OpOutcome, OpState, ResetMode};
 use crate::status::{self, StatusFile, WorkingStatus};
@@ -252,5 +253,83 @@ impl Session {
 
     pub fn op_control(&self, action: OpControl) -> Result<OpOutcome> {
         self.write(|| sequence::control(&self.git, &self.dir, &self.git_dir(), action))
+    }
+
+    pub fn remotes(&self) -> Result<Vec<Remote>> {
+        remote::list_remotes(&self.git, &self.dir)
+    }
+
+    pub fn add_remote(&self, name: &str, url: &str) -> Result<()> {
+        self.write(|| remote::add_remote(&self.git, &self.dir, name, url))
+    }
+
+    pub fn remove_remote(&self, name: &str) -> Result<()> {
+        self.write(|| remote::remove_remote(&self.git, &self.dir, name))
+    }
+
+    pub fn rename_remote(&self, old: &str, new: &str) -> Result<()> {
+        self.write(|| remote::rename_remote(&self.git, &self.dir, old, new))
+    }
+
+    pub fn set_remote_url(&self, name: &str, url: &str) -> Result<()> {
+        self.write(|| remote::set_remote_url(&self.git, &self.dir, name, url))
+    }
+
+    // Fetch and push only touch remote-tracking refs and the remote, so they
+    // do not take the write lock and never block local work.
+
+    pub fn fetch(
+        &self,
+        remote: Option<&str>,
+        cancel: &Cancel,
+        on_progress: impl FnMut(Progress),
+    ) -> Result<String> {
+        remote::fetch(&self.git, &self.dir, remote, cancel, on_progress)
+    }
+
+    pub fn push(
+        &self,
+        opts: &PushOptions,
+        cancel: &Cancel,
+        on_progress: impl FnMut(Progress),
+    ) -> Result<String> {
+        remote::push(&self.git, &self.dir, opts, cancel, on_progress)
+    }
+
+    pub fn push_ref(
+        &self,
+        remote: &str,
+        full_name: &str,
+        delete: bool,
+        cancel: &Cancel,
+        on_progress: impl FnMut(Progress),
+    ) -> Result<String> {
+        remote::push_ref(
+            &self.git,
+            &self.dir,
+            remote,
+            full_name,
+            delete,
+            cancel,
+            on_progress,
+        )
+    }
+
+    pub fn pull(
+        &self,
+        mode: PullMode,
+        cancel: &Cancel,
+        on_progress: impl FnMut(Progress),
+    ) -> Result<OpOutcome> {
+        self.write(|| {
+            remote::pull(
+                &self.git,
+                &self.dir,
+                &self.git_dir(),
+                mode,
+                cancel,
+                on_progress,
+            )
+        })
     }
 }

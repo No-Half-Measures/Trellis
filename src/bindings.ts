@@ -13,7 +13,7 @@ export const commands = {
 	removeRecentRepo: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("remove_recent_repo", { path }, options),
 	openRepo: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<OpenedRepo_Serialize>("open_repo", { path }, options),
 	initRepo: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<OpenedRepo_Serialize>("init_repo", { path }, options),
-	cloneRepo: (url: string, dest: string, onProgress: Channel<Progress_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<OpenedRepo_Serialize>("clone_repo", { url, dest, onProgress }, options),
+	cloneRepo: (opId: number, url: string, dest: string, onProgress: Channel<Progress_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<OpenedRepo_Serialize>("clone_repo", { opId, url, dest, onProgress }, options),
 	closeRepo: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("close_repo", { sessionId }, options),
 	refs: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<RefList_Serialize>("refs", { sessionId }, options),
 	loadGraph: (sessionId: number, options: GraphOptions_Deserialize, _options?: InvokeOptions) => __TAURI_INVOKE<GraphSummary_Serialize>("load_graph", { sessionId, options }, _options),
@@ -48,6 +48,17 @@ export const commands = {
 	pick: (sessionId: number, oid: string, revert: boolean, options?: InvokeOptions) => __TAURI_INVOKE<OpOutcome>("pick", { sessionId, oid, revert }, options),
 	reset: (sessionId: number, oid: string, mode: ResetMode, options?: InvokeOptions) => __TAURI_INVOKE<null>("reset", { sessionId, oid, mode }, options),
 	opControl: (sessionId: number, action: OpControl, options?: InvokeOptions) => __TAURI_INVOKE<OpOutcome>("op_control", { sessionId, action }, options),
+	/**  Cancels the network operation `op_id`, if it is still running. */
+	cancelOp: (opId: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("cancel_op", { opId }, options),
+	remotes: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<Remote_Serialize[]>("remotes", { sessionId }, options),
+	addRemote: (sessionId: number, name: string, url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("add_remote", { sessionId, name, url }, options),
+	removeRemote: (sessionId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_remote", { sessionId, name }, options),
+	renameRemote: (sessionId: number, old: string, newName: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("rename_remote", { sessionId, old, newName }, options),
+	setRemoteUrl: (sessionId: number, name: string, url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_remote_url", { sessionId, name, url }, options),
+	fetch: (sessionId: number, opId: number, remote: string | null, onProgress: Channel<Progress_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<string>("fetch", { sessionId, opId, remote, onProgress }, options),
+	pull: (sessionId: number, opId: number, mode: PullMode, onProgress: Channel<Progress_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<OpOutcome>("pull", { sessionId, opId, mode, onProgress }, options),
+	push: (sessionId: number, opId: number, options: PushOptions_Deserialize, onProgress: Channel<Progress_Deserialize>, _options?: InvokeOptions) => __TAURI_INVOKE<string>("push", { sessionId, opId, options, onProgress }, _options),
+	pushRef: (sessionId: number, opId: number, remote: string, fullName: string, remove: boolean, onProgress: Channel<Progress_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<string>("push_ref", { sessionId, opId, remote, fullName, remove, onProgress }, options),
 };
 
 /** Events */
@@ -188,7 +199,9 @@ export type DiffSide =
 
 export type ErrorKind = "gitNotFound" | "gitTooOld" | "notARepo" | "command" | 
 /**  The data the action was based on changed; refresh and retry. */
-"stale" | "internal";
+"stale" | 
+/**  The user cancelled the operation. */
+"cancelled" | "internal";
 
 export type FileChange = FileChange_Serialize | FileChange_Deserialize;
 
@@ -438,18 +451,57 @@ export type OpenedRepo_Serialize = {
 	summary: RepoSummary_Serialize,
 };
 
+/**  Progress of a long-running command, parsed from git's `--progress` output. */
 export type Progress = Progress_Serialize | Progress_Deserialize;
 
+/**  Progress of a long-running command, parsed from git's `--progress` output. */
 export type Progress_Deserialize = {
 	/**  e.g. `Receiving objects`. */
 	phase: string,
 	percent?: number | null,
 };
 
+/**  Progress of a long-running command, parsed from git's `--progress` output. */
 export type Progress_Serialize = {
 	/**  e.g. `Receiving objects`. */
 	phase: string,
 	percent: number | null,
+};
+
+export type PullMode = 
+/**  Only fast-forward; fail if the branches have diverged. */
+"fastForwardOnly" | "merge" | "rebase";
+
+export type PushOptions = PushOptions_Serialize | PushOptions_Deserialize;
+
+export type PushOptions_Deserialize = {
+	remote: string,
+	/**  Local branch to push. */
+	branch: string,
+	/**  Branch name on the remote; defaults to `branch`. */
+	remoteBranch?: string | null,
+	/**  Make the pushed branch the local branch's upstream. */
+	setUpstream?: boolean,
+	/**
+	 *  Overwrite the remote branch, but only if it is where we last saw it
+	 *  (`--force-with-lease --force-if-includes`).
+	 */
+	force?: boolean,
+};
+
+export type PushOptions_Serialize = {
+	remote: string,
+	/**  Local branch to push. */
+	branch: string,
+	/**  Branch name on the remote; defaults to `branch`. */
+	remoteBranch: string | null,
+	/**  Make the pushed branch the local branch's upstream. */
+	setUpstream: boolean,
+	/**
+	 *  Overwrite the remote branch, but only if it is where we last saw it
+	 *  (`--force-with-lease --force-if-includes`).
+	 */
+	force: boolean,
 };
 
 export type RecentRepo = {
@@ -489,6 +541,22 @@ export type RefList_Serialize = {
 	remote: BranchRef_Serialize[],
 	tags: BranchRef_Serialize[],
 	stashes: StashRef[],
+};
+
+export type Remote = Remote_Serialize | Remote_Deserialize;
+
+export type Remote_Deserialize = {
+	name: string,
+	fetchUrl?: string | null,
+	/**  Set only when it differs from the fetch URL. */
+	pushUrl?: string | null,
+};
+
+export type Remote_Serialize = {
+	name: string,
+	fetchUrl: string | null,
+	/**  Set only when it differs from the fetch URL. */
+	pushUrl: string | null,
 };
 
 /**  Something outside the app (or a write by it) changed the repository. */

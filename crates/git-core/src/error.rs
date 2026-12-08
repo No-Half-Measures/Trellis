@@ -18,6 +18,8 @@ pub enum Error {
     },
     #[error("the file or stash changed since it was shown; refresh and try again")]
     Stale,
+    #[error("cancelled")]
+    Cancelled,
     #[error("not a git repository: {}", .0.display())]
     NotARepo(PathBuf),
     #[error(transparent)]

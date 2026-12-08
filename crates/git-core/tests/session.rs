@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use git_core::{BlobContent, ChangeStatus, Git, GraphOptions, RefKind, Session};
+use git_core::{BlobContent, Cancel, ChangeStatus, Git, GraphOptions, RefKind, Session};
 
 struct Fixture {
     git: Git,
@@ -274,7 +274,7 @@ fn init_and_clone() {
 
     let dest = target.path().join("copy");
     let url = f.path().to_str().unwrap().to_owned();
-    git_core::clone_repo(&f.git, &url, &dest, |_| {}).unwrap();
+    git_core::clone_repo(&f.git, &url, &dest, &Cancel::default(), |_| {}).unwrap();
     let s = Session::open(f.git.clone(), &dest).unwrap().0;
     assert_eq!(s.refs().unwrap().head_branch.as_deref(), Some("main"));
 
@@ -282,9 +282,16 @@ fn init_and_clone() {
         &f.git,
         "Z:/definitely/missing",
         &target.path().join("bad"),
+        &Cancel::default(),
         |_| {},
     );
     assert!(err.is_err());
+
+    let cancel = Cancel::default();
+    cancel.cancel();
+    let err = git_core::clone_repo(&f.git, &url, &target.path().join("c"), &cancel, |_| {});
+    assert!(matches!(err, Err(git_core::Error::Cancelled)));
+    assert!(!target.path().join("c").exists());
 }
 
 mod working_tree {
@@ -839,5 +846,192 @@ mod branches_and_history {
         s.reset(&c2, ResetMode::Hard).unwrap();
         assert!(s.status().unwrap().is_clean());
         assert!(s.op_control(OpControl::Abort).is_err());
+    }
+}
+
+mod remotes {
+    use super::Fixture;
+    use git_core::{Cancel, Error, PullMode, PushOptions, Session};
+
+    /// A bare "server" repository plus a fixture whose `origin` points at it.
+    fn with_origin() -> (Fixture, tempfile::TempDir) {
+        let f = Fixture::new();
+        f.commit("a.txt", "a\n", "c1");
+        let server = tempfile::tempdir().unwrap();
+        f.git
+            .run(server.path(), ["init", "-q", "--bare", "-b", "main"])
+            .unwrap();
+        f.run(&["remote", "add", "origin", server.path().to_str().unwrap()]);
+        (f, server)
+    }
+
+    /// A second clone of `server`, as another developer.
+    fn other_clone(f: &Fixture, server: &tempfile::TempDir) -> (Fixture, Session) {
+        let g = Fixture::new();
+        g.run(&["remote", "add", "origin", server.path().to_str().unwrap()]);
+        g.run(&["fetch", "-q", "origin"]);
+        g.run(&["reset", "-q", "--hard", "origin/main"]);
+        g.run(&["branch", "-q", "--set-upstream-to=origin/main"]);
+        let s = g.session();
+        let _ = f;
+        (g, s)
+    }
+
+    fn push_opts(branch: &str) -> PushOptions {
+        PushOptions {
+            remote: "origin".into(),
+            branch: branch.into(),
+            remote_branch: None,
+            set_upstream: true,
+            force: false,
+        }
+    }
+
+    fn main_upstream(s: &Session) -> git_core::Upstream {
+        let refs = s.refs().unwrap();
+        let main = refs.local.into_iter().find(|b| b.name == "main").unwrap();
+        main.upstream.unwrap()
+    }
+
+    #[test]
+    fn manage_remotes() {
+        let f = Fixture::new();
+        let s = f.session();
+        assert!(s.remotes().unwrap().is_empty());
+        s.add_remote("origin", "https://example.invalid/a.git")
+            .unwrap();
+        s.add_remote("up", "https://example.invalid/b.git").unwrap();
+        s.set_remote_url("up", "https://example.invalid/c.git")
+            .unwrap();
+        s.rename_remote("up", "upstream").unwrap();
+        let remotes = s.remotes().unwrap();
+        assert_eq!(remotes.len(), 2);
+        assert_eq!(remotes[1].name, "upstream");
+        assert_eq!(
+            remotes[1].fetch_url.as_deref(),
+            Some("https://example.invalid/c.git")
+        );
+        s.remove_remote("origin").unwrap();
+        assert_eq!(s.remotes().unwrap().len(), 1);
+        assert!(s.add_remote("--bad", "x").is_err());
+    }
+
+    #[test]
+    fn push_fetch_pull() {
+        let (f, server) = with_origin();
+        let s = f.session();
+        let cancel = Cancel::default();
+        s.push(&push_opts("main"), &cancel, |_| {}).unwrap();
+        assert_eq!(main_upstream(&s).name, "origin/main");
+
+        let (g, gs) = other_clone(&f, &server);
+        let theirs = g.commit("b.txt", "b\n", "theirs");
+        gs.push(&push_opts("main"), &cancel, |_| {}).unwrap();
+
+        s.fetch(None, &cancel, |_| {}).unwrap();
+        let up = main_upstream(&s);
+        assert_eq!((up.ahead, up.behind), (0, 1));
+        let out = s.pull(PullMode::FastForwardOnly, &cancel, |_| {}).unwrap();
+        assert!(!out.conflicts);
+        assert_eq!(f.run(&["rev-parse", "HEAD"]), theirs);
+    }
+
+    #[test]
+    fn diverged_pull_and_push() {
+        let (f, server) = with_origin();
+        let s = f.session();
+        let cancel = Cancel::default();
+        s.push(&push_opts("main"), &cancel, |_| {}).unwrap();
+        let (g, gs) = other_clone(&f, &server);
+        g.commit("a.txt", "theirs\n", "theirs");
+        gs.push(&push_opts("main"), &cancel, |_| {}).unwrap();
+        f.commit("mine.txt", "m\n", "mine");
+
+        // Rejected until we integrate their work.
+        let err = s.push(&push_opts("main"), &cancel, |_| {}).unwrap_err();
+        assert!(err.to_string().contains("rejected"), "{err}");
+        assert!(s.pull(PullMode::FastForwardOnly, &cancel, |_| {}).is_err());
+        let out = s.pull(PullMode::Rebase, &cancel, |_| {}).unwrap();
+        assert!(!out.conflicts, "{}", out.output);
+        assert_eq!(f.run(&["log", "-1", "--format=%s"]), "mine");
+        s.push(&push_opts("main"), &cancel, |_| {}).unwrap();
+        assert_eq!(main_upstream(&s).ahead, 0);
+    }
+
+    #[test]
+    fn pull_conflict_is_an_outcome() {
+        let (f, server) = with_origin();
+        let s = f.session();
+        let cancel = Cancel::default();
+        s.push(&push_opts("main"), &cancel, |_| {}).unwrap();
+        let (g, gs) = other_clone(&f, &server);
+        g.commit("a.txt", "theirs\n", "theirs");
+        gs.push(&push_opts("main"), &cancel, |_| {}).unwrap();
+        f.commit("a.txt", "mine\n", "mine");
+
+        let out = s.pull(PullMode::Merge, &cancel, |_| {}).unwrap();
+        assert!(out.conflicts);
+        assert!(s.op_state().is_some());
+    }
+
+    #[test]
+    fn force_push_with_lease() {
+        let (f, _server) = with_origin();
+        let s = f.session();
+        let cancel = Cancel::default();
+        s.push(&push_opts("main"), &cancel, |_| {}).unwrap();
+        f.run(&["commit", "-q", "--amend", "-m", "rewritten"]);
+        assert!(s.push(&push_opts("main"), &cancel, |_| {}).is_err());
+        let mut force = push_opts("main");
+        force.force = true;
+        s.push(&force, &cancel, |_| {}).unwrap();
+        assert_eq!(
+            f.run(&["rev-parse", "origin/main"]),
+            f.run(&["rev-parse", "HEAD"])
+        );
+    }
+
+    #[test]
+    fn push_and_delete_tags_and_branches() {
+        let (f, server) = with_origin();
+        let s = f.session();
+        let cancel = Cancel::default();
+        let head = f.run(&["rev-parse", "HEAD"]);
+        s.create_tag("v1", &head, Some("one")).unwrap();
+        s.push_ref("origin", "refs/tags/v1", false, &cancel, |_| {})
+            .unwrap();
+        s.push(&push_opts("main"), &cancel, |_| {}).unwrap();
+        let remote_refs = || {
+            String::from_utf8(
+                f.git
+                    .run(server.path(), ["for-each-ref", "--format=%(refname)"])
+                    .unwrap()
+                    .stdout,
+            )
+            .unwrap()
+        };
+        assert!(remote_refs().contains("refs/tags/v1"));
+        s.create_branch("topic", &head, false).unwrap();
+        s.push(&push_opts("topic"), &cancel, |_| {}).unwrap();
+        assert!(remote_refs().contains("refs/heads/topic"));
+        s.push_ref("origin", "refs/tags/v1", true, &cancel, |_| {})
+            .unwrap();
+        s.push_ref("origin", "refs/heads/topic", true, &cancel, |_| {})
+            .unwrap();
+        assert_eq!(remote_refs().trim(), "refs/heads/main");
+        assert!(
+            s.push_ref("origin", "refs/heads/x:y", false, &cancel, |_| {})
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn cancelled_before_start() {
+        let (f, _server) = with_origin();
+        let s = f.session();
+        let cancel = Cancel::default();
+        cancel.cancel();
+        let err = s.fetch(None, &cancel, |_| {}).unwrap_err();
+        assert!(matches!(err, Error::Cancelled));
     }
 }

@@ -71,7 +71,7 @@ pub struct OpOutcome {
 
 /// Refuses to start an operation while another is in progress, which would
 /// otherwise be misreported as conflicts.
-fn ensure_idle(git_dir: &Path) -> Result<()> {
+pub(crate) fn ensure_idle(git_dir: &Path) -> Result<()> {
     match op_state(git_dir) {
         Some(_) => Err(Error::Gix(
             "another operation is in progress; continue or abort it first".into(),

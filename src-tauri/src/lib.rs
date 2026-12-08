@@ -8,11 +8,11 @@ use std::sync::{Arc, Mutex};
 
 use error::IpcError;
 use git_core::{
-    Blame, BlobContent, CheckoutTarget, CommitDetails, CommitOptions, CommitResult, DiffSide,
-    FileDiff, FileHistoryEntry, Git, GraphOptions, GraphRow, GraphSummary, HunkSelection,
-    LineAction, MergeMode, OpControl, OpOutcome, OpState, Progress, RefList, RepoSummary,
-    RepoWatcher, ResetMode, Session, StashAction, StashOptions, StatusFile, WorkingDiff,
-    WorkingStatus,
+    Blame, BlobContent, Cancel, CheckoutTarget, CommitDetails, CommitOptions, CommitResult,
+    DiffSide, FileDiff, FileHistoryEntry, Git, GraphOptions, GraphRow, GraphSummary, HunkSelection,
+    LineAction, MergeMode, OpControl, OpOutcome, OpState, Progress, PullMode, PushOptions, RefList,
+    Remote, RepoSummary, RepoWatcher, ResetMode, Session, StashAction, StashOptions, StatusFile,
+    WorkingDiff, WorkingStatus,
 };
 use serde::Serialize;
 use settings::{RecentRepo, Settings};
@@ -34,6 +34,33 @@ struct AppState {
     sessions: Mutex<HashMap<u32, OpenRepo>>,
     next_id: AtomicU32,
     settings: Settings,
+    /// Cancel tokens of running network operations, by frontend-chosen id.
+    ops: Mutex<HashMap<u32, Cancel>>,
+}
+
+/// Registers a cancellable operation and removes it again when dropped.
+struct OpGuard<'a> {
+    state: &'a AppState,
+    id: u32,
+    cancel: Cancel,
+}
+
+impl<'a> OpGuard<'a> {
+    fn new(state: &'a AppState, id: u32) -> Self {
+        let cancel = Cancel::default();
+        state
+            .ops
+            .lock()
+            .expect("ops lock")
+            .insert(id, cancel.clone());
+        Self { state, id, cancel }
+    }
+}
+
+impl Drop for OpGuard<'_> {
+    fn drop(&mut self) {
+        self.state.ops.lock().expect("ops lock").remove(&self.id);
+    }
 }
 
 impl AppState {
@@ -172,19 +199,71 @@ async fn init_repo(app: tauri::AppHandle, path: PathBuf) -> Result<OpenedRepo, I
 #[specta::specta]
 async fn clone_repo(
     app: tauri::AppHandle,
+    op_id: u32,
     url: String,
     dest: PathBuf,
     on_progress: Channel<Progress>,
 ) -> Result<OpenedRepo, IpcError> {
     blocking(move || {
         let state = app.state::<AppState>();
-        git_core::clone_repo(&state.git()?, &url, &dest, |p| {
+        let op = OpGuard::new(&state, op_id);
+        git_core::clone_repo(&state.git()?, &url, &dest, &op.cancel, |p| {
             let _ = on_progress.send(p);
         })?;
         state.open(&app, &dest)
     })
     .await
 }
+
+/// Cancels the network operation `op_id`, if it is still running.
+#[tauri::command]
+#[specta::specta]
+fn cancel_op(state: State<'_>, op_id: u32) {
+    if let Some(cancel) = state.ops.lock().expect("ops lock").get(&op_id) {
+        cancel.cancel();
+    }
+}
+
+/// Defines a cancellable command that streams progress over `on_progress`.
+macro_rules! network_command {
+    ($name:ident($($arg:ident: $ty:ty),* $(,)?) -> $ret:ty, |$s:ident, $c:ident, $p:ident| $body:expr) => {
+        #[tauri::command]
+        #[specta::specta]
+        async fn $name(
+            app: tauri::AppHandle,
+            session_id: u32,
+            op_id: u32,
+            $($arg: $ty,)*
+            on_progress: Channel<Progress>,
+        ) -> Result<$ret, IpcError> {
+            blocking(move || {
+                let state = app.state::<AppState>();
+                let $s = state.session(session_id)?;
+                let op = OpGuard::new(&state, op_id);
+                let $c = &op.cancel;
+                let $p = |p| {
+                    let _ = on_progress.send(p);
+                };
+                Ok($body?)
+            })
+            .await
+        }
+    };
+}
+
+network_command!(fetch(remote: Option<String>) -> String, |s, c, p| s.fetch(
+    remote.as_deref(),
+    c,
+    p
+));
+network_command!(pull(mode: PullMode) -> OpOutcome, |s, c, p| s
+    .pull(mode, c, p));
+network_command!(push(options: PushOptions) -> String, |s, c, p| s
+    .push(&options, c, p));
+network_command!(
+    push_ref(remote: String, full_name: String, remove: bool) -> String,
+    |s, c, p| s.push_ref(&remote, &full_name, remove, c, p)
+);
 
 #[tauri::command]
 #[specta::specta]
@@ -292,6 +371,15 @@ session_command!(pick(oid: String, revert: bool) -> OpOutcome, |s| s
     .pick(&oid, revert));
 session_command!(reset(oid: String, mode: ResetMode) -> (), |s| s
     .reset(&oid, mode));
+session_command!(remotes() -> Vec<Remote>, |s| s.remotes());
+session_command!(add_remote(name: String, url: String) -> (), |s| s
+    .add_remote(&name, &url));
+session_command!(remove_remote(name: String) -> (), |s| s
+    .remove_remote(&name));
+session_command!(rename_remote(old: String, new_name: String) -> (), |s| s
+    .rename_remote(&old, &new_name));
+session_command!(set_remote_url(name: String, url: String) -> (), |s| s
+    .set_remote_url(&name, &url));
 session_command!(op_control(action: OpControl) -> OpOutcome, |s| s
     .op_control(action));
 
@@ -340,6 +428,16 @@ fn specta_builder() -> Builder<tauri::Wry> {
             pick,
             reset,
             op_control,
+            cancel_op,
+            remotes,
+            add_remote,
+            remove_remote,
+            rename_remote,
+            set_remote_url,
+            fetch,
+            pull,
+            push,
+            push_ref,
         ])
 }
 
@@ -370,6 +468,7 @@ pub fn run() {
                 sessions: Mutex::default(),
                 next_id: AtomicU32::new(1),
                 settings: Settings::load(&config_dir),
+                ops: Mutex::default(),
             });
             Ok(())
         })

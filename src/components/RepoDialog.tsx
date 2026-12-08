@@ -1,6 +1,7 @@
 import { FormEvent, ReactNode, useState } from "react";
 import { commands } from "../bindings";
-import type { MergeMode, OpOutcome, ResetMode, Run } from "../lib/types";
+import { push, type ActionContext } from "../lib/repoActions";
+import type { MergeMode, Remote, ResetMode } from "../lib/types";
 
 export type DialogSpec =
   | { kind: "createBranch"; start: string; label: string }
@@ -8,25 +9,43 @@ export type DialogSpec =
   | { kind: "createTag"; target: string; label: string }
   | { kind: "reset"; oid: string; label: string; branch: string | null }
   | { kind: "merge"; rev: string; label: string; into: string }
-  | { kind: "upstream"; name: string; current: string | null; remotes: string[] };
+  | { kind: "upstream"; name: string; current: string | null; remotes: string[] }
+  | { kind: "push"; branch: string }
+  | { kind: "addRemote" }
+  | { kind: "editRemote"; remote: Remote }
+  | { kind: "renameRemote"; name: string };
 
 interface Props {
-  sessionId: number;
+  ctx: ActionContext;
   spec: DialogSpec;
-  run: Run;
-  /** Reports an operation that may have stopped on conflicts. */
-  onOutcome: (what: string, outcome: OpOutcome) => void;
   onClose: () => void;
 }
 
-export function RepoDialog({ sessionId: id, spec, run, onOutcome, onClose }: Props) {
-  const [name, setName] = useState(
-    spec.kind === "renameBranch"
-      ? spec.name
-      : spec.kind === "upstream"
-        ? (spec.current ?? spec.remotes.find((r) => r.endsWith(`/${spec.name}`)) ?? "")
-        : "",
+const initialName = (spec: DialogSpec) => {
+  switch (spec.kind) {
+    case "renameBranch":
+    case "renameRemote":
+      return spec.name;
+    case "upstream":
+      return spec.current ?? spec.remotes.find((r) => r.endsWith(`/${spec.name}`)) ?? "";
+    case "push":
+      return spec.branch;
+    default:
+      return "";
+  }
+};
+
+export function RepoDialog({ ctx, spec, onClose }: Props) {
+  const { sessionId: id, run, onOutcome } = ctx;
+  const [name, setName] = useState(() => initialName(spec));
+  const [url, setUrl] = useState(spec.kind === "editRemote" ? (spec.remote.fetchUrl ?? "") : "");
+  const [remote, setRemote] = useState(
+    () => (ctx.remotes.find((r) => r.name === "origin") ?? ctx.remotes[0])?.name ?? "",
   );
+  const [setUpstream, setSetUpstream] = useState(() => {
+    const branch = spec.kind === "push" && ctx.refs?.local.find((b) => b.name === spec.branch);
+    return !(branch && branch.upstream);
+  });
   const [message, setMessage] = useState("");
   const [checkout, setCheckout] = useState(true);
   const [reset, setReset] = useState<ResetMode>("mixed");
@@ -76,6 +95,33 @@ export function RepoDialog({ sessionId: id, spec, run, onOutcome, onClose }: Pro
         ok = outcome;
         break;
       }
+      case "push":
+        ok = await push(ctx, {
+          remote,
+          branch: spec.branch,
+          remoteBranch: n,
+          setUpstream,
+          force: false,
+        });
+        break;
+      case "addRemote":
+        ok = await run("Adding remote", () => commands.addRemote(id, n, url.trim()), {
+          refs: true,
+          success: () => `Added remote ${n}. Fetch it to see its branches.`,
+        });
+        break;
+      case "editRemote":
+        ok = await run(
+          "Changing remote URL",
+          () => commands.setRemoteUrl(id, spec.remote.name, url.trim()),
+          { refs: true },
+        );
+        break;
+      case "renameRemote":
+        ok = await run("Renaming remote", () => commands.renameRemote(id, spec.name, n), {
+          refs: true,
+        });
+        break;
     }
     if (ok !== undefined) onClose();
   };
@@ -85,6 +131,18 @@ export function RepoDialog({ sessionId: id, spec, run, onOutcome, onClose }: Pro
   let action: string;
   let danger = false;
   let valid = name.trim() !== "";
+  const urlField = (
+    <label className="field">
+      URL
+      <input
+        autoFocus={spec.kind === "editRemote"}
+        value={url}
+        onChange={(e) => setUrl(e.currentTarget.value)}
+        placeholder="https://github.com/owner/repo.git"
+        spellCheck={false}
+      />
+    </label>
+  );
   const nameField = (label: string, list?: string) => (
     <label className="field">
       {label}
@@ -214,6 +272,64 @@ export function RepoDialog({ sessionId: id, spec, run, onOutcome, onClose }: Pro
           ))}
         </>
       );
+      break;
+    case "push":
+      title = `Push ${spec.branch}`;
+      action = "Push";
+      valid &&= remote !== "";
+      body = (
+        <>
+          <label className="field">
+            Remote
+            <select value={remote} onChange={(e) => setRemote(e.currentTarget.value)}>
+              {ctx.remotes.map((r) => (
+                <option key={r.name} value={r.name}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {nameField("Branch on the remote")}
+          <label className="toggle">
+            <input
+              type="checkbox"
+              checked={setUpstream}
+              onChange={(e) => setSetUpstream(e.currentTarget.checked)}
+            />
+            Track it as the upstream of {spec.branch}
+          </label>
+        </>
+      );
+      break;
+    case "addRemote":
+      title = "Add remote";
+      action = "Add";
+      valid &&= url.trim() !== "";
+      body = (
+        <>
+          {nameField("Name")}
+          {urlField}
+        </>
+      );
+      break;
+    case "editRemote":
+      title = `URL of ${spec.remote.name}`;
+      action = "Save";
+      valid = url.trim() !== "" && url.trim() !== spec.remote.fetchUrl;
+      body = (
+        <>
+          {urlField}
+          {spec.remote.pushUrl && (
+            <p className="muted">Pushes go to {spec.remote.pushUrl}, which is not changed.</p>
+          )}
+        </>
+      );
+      break;
+    case "renameRemote":
+      title = `Rename ${spec.name}`;
+      action = "Rename";
+      valid &&= name.trim() !== spec.name;
+      body = nameField("New name");
       break;
   }
 

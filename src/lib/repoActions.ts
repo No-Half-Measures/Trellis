@@ -2,8 +2,19 @@ import { confirm } from "@tauri-apps/plugin-dialog";
 import { commands, type CheckoutTarget } from "../bindings";
 import type { MenuItem } from "../components/ContextMenu";
 import type { DialogSpec } from "../components/RepoDialog";
-import { errorMessage, shortOid } from "./format";
-import type { BranchRef, GraphRow, OpOutcome, RefList, Run } from "./types";
+import { errorMessage, loadPref, shortOid } from "./format";
+import { isPushRejected } from "./network";
+import type {
+  BranchRef,
+  GraphRow,
+  OpOutcome,
+  PullMode,
+  PushOptions,
+  RefList,
+  Remote,
+  Run,
+  RunNetwork,
+} from "./types";
 
 export type RefSection = "local" | "remote" | "tag";
 
@@ -12,12 +23,145 @@ export interface ActionContext {
   sessionId: number;
   refs: RefList | undefined;
   run: Run;
+  runNetwork: RunNetwork;
+  remotes: Remote[];
   openDialog: (spec: DialogSpec) => void;
   onOutcome: (what: string, outcome: OpOutcome) => void;
 }
 
 /** `origin/feature` from `refs/remotes/origin/feature`. */
 export const remoteName = (fullName: string) => fullName.replace(/^refs\/remotes\//, "");
+
+/** Splits `origin/feature/x` into `["origin", "feature/x"]` using the known remote names. */
+export function splitRemoteRef(remotes: Remote[], name: string): [string, string] | null {
+  const remote = remotes
+    .filter((r) => name.startsWith(`${r.name}/`))
+    .sort((a, b) => b.name.length - a.name.length)[0];
+  return remote ? [remote.name, name.slice(remote.name.length + 1)] : null;
+}
+
+export function fetchRemote(ctx: ActionContext, remote: string | null) {
+  return ctx.runNetwork(
+    remote ? `Fetching ${remote}` : "Fetching",
+    (op, progress) => commands.fetch(ctx.sessionId, op, remote, progress),
+    { refs: true, success: () => (remote ? `Fetched ${remote}` : "Fetched all remotes") },
+  );
+}
+
+export const PULL_MODES: readonly PullMode[] = ["fastForwardOnly", "merge", "rebase"];
+export const PULL_MODE_KEY = "trellis.pullMode";
+export const pullModePref = () => loadPref(PULL_MODE_KEY, "fastForwardOnly", PULL_MODES);
+
+export async function pull(ctx: ActionContext, mode: PullMode = pullModePref()) {
+  const outcome = await ctx.runNetwork(
+    "Pulling",
+    (op, progress) =>
+      commands.pull(ctx.sessionId, op, mode, progress).catch((err) => {
+        const e = err as { stderr?: string | null; message?: string };
+        if (!e?.stderr?.includes("Not possible to fast-forward")) throw err;
+        throw {
+          ...e,
+          stderr: null,
+          message:
+            "The branch and its upstream have diverged, so a fast-forward is not possible. " +
+            "Choose Merge or Rebase in the Pull menu and pull again.",
+        };
+      }),
+    { refs: true },
+  );
+  if (outcome) ctx.onOutcome("Pull", outcome);
+}
+
+/** Pushes a branch, offering a force push (with lease) if the remote rejects it. */
+export function push(ctx: ActionContext, options: PushOptions) {
+  const target = `${options.remote}/${options.remoteBranch || options.branch}`;
+  return ctx.runNetwork(
+    `Pushing ${options.branch}`,
+    async (op, progress) => {
+      try {
+        return await commands.push(ctx.sessionId, op, options, progress);
+      } catch (err) {
+        const stderr = (err as { stderr?: string | null })?.stderr ?? "";
+        if (options.force || !isPushRejected(stderr)) throw err;
+        const force = await confirm(
+          `${target} has commits that ${options.branch} does not. Overwrite them? ` +
+            "The push only goes through if the remote has not changed since the last fetch.",
+          { title: "Push rejected", kind: "warning", okLabel: "Force push" },
+        );
+        if (!force) return null;
+        return await commands.push(ctx.sessionId, op, { ...options, force: true }, progress);
+      }
+    },
+    { refs: true, success: (out) => (out === null ? "" : `Pushed to ${target}`) },
+  );
+}
+
+/** Pushes to the branch's upstream, or asks where to push it. */
+export function pushBranch(ctx: ActionContext, branch: BranchRef) {
+  const upstream = branch.upstream && !branch.upstream.gone ? branch.upstream.name : null;
+  const split = upstream ? splitRemoteRef(ctx.remotes, upstream) : null;
+  if (split)
+    return push(ctx, {
+      remote: split[0],
+      branch: branch.name,
+      remoteBranch: split[1],
+      setUpstream: false,
+      force: false,
+    });
+  ctx.openDialog({ kind: "push", branch: branch.name });
+}
+
+async function pushRef(ctx: ActionContext, remote: string, fullName: string, remove: boolean) {
+  const name = fullName.replace(/^refs\/(heads|tags)\//, "");
+  if (
+    remove &&
+    !(await confirm(`Delete ${name} from ${remote}? Other people may be using it.`, {
+      title: "Delete on remote",
+      kind: "warning",
+      okLabel: "Delete",
+    }))
+  )
+    return;
+  await ctx.runNetwork(
+    remove ? `Deleting ${name} from ${remote}` : `Pushing ${name}`,
+    (op, progress) => commands.pushRef(ctx.sessionId, op, remote, fullName, remove, progress),
+    {
+      refs: true,
+      success: () => (remove ? `Deleted ${name} from ${remote}` : `Pushed ${name} to ${remote}`),
+    },
+  );
+}
+
+/** Menu for a remote in the sidebar. */
+export function remoteMenu(ctx: ActionContext, remote: Remote): MenuItem[] {
+  return [
+    { label: `Fetch ${remote.name}`, onSelect: () => void fetchRemote(ctx, remote.name) },
+    "separator",
+    { label: "Edit URL…", onSelect: () => ctx.openDialog({ kind: "editRemote", remote }) },
+    {
+      label: "Rename…",
+      onSelect: () => ctx.openDialog({ kind: "renameRemote", name: remote.name }),
+    },
+    {
+      label: "Remove…",
+      danger: true,
+      onSelect: async () => {
+        const ok = await confirm(
+          `Remove remote ${remote.name}? Its remote-tracking branches are deleted too.`,
+          { title: "Remove remote", kind: "warning", okLabel: "Remove" },
+        );
+        if (ok)
+          await ctx.run(
+            "Removing remote",
+            () => commands.removeRemote(ctx.sessionId, remote.name),
+            {
+              refs: true,
+            },
+          );
+      },
+    },
+  ];
+}
 
 export function checkout(ctx: ActionContext, target: CheckoutTarget, label: string) {
   return ctx.run("Checking out", () => commands.checkout(ctx.sessionId, target), {
@@ -169,6 +313,19 @@ export function refMenu(ctx: ActionContext, section: RefSection, ref: BranchRef)
           },
       isHead ? null : mergeItem(ctx, ref.fullName, ref.name),
       "separator",
+      isHead && ref.upstream && !ref.upstream.gone
+        ? { label: `Pull from ${ref.upstream.name}`, onSelect: () => void pull(ctx) }
+        : null,
+      ctx.remotes.length > 0
+        ? {
+            label: ref.upstream && !ref.upstream.gone ? `Push to ${ref.upstream.name}` : "Push…",
+            onSelect: () => void pushBranch(ctx, ref),
+          }
+        : null,
+      ctx.remotes.length > 0
+        ? { label: "Push to…", onSelect: () => ctx.openDialog({ kind: "push", branch: ref.name }) }
+        : null,
+      "separator",
       ...common,
       "separator",
       {
@@ -195,6 +352,7 @@ export function refMenu(ctx: ActionContext, section: RefSection, ref: BranchRef)
   if (section === "remote") {
     const name = remoteName(ref.fullName);
     const merge = mergeItem(ctx, ref.fullName, name);
+    const split = splitRemoteRef(ctx.remotes, name);
     return [
       {
         label: `Check out ${name}`,
@@ -203,6 +361,16 @@ export function refMenu(ctx: ActionContext, section: RefSection, ref: BranchRef)
       ...(merge ? [merge] : []),
       "separator",
       ...common,
+      ...(split
+        ? ([
+            "separator",
+            {
+              label: `Delete ${split[1]} from ${split[0]}…`,
+              danger: true,
+              onSelect: () => void pushRef(ctx, split[0], `refs/heads/${split[1]}`, true),
+            },
+          ] as MenuItem[])
+        : []),
     ];
   }
 
@@ -214,6 +382,15 @@ export function refMenu(ctx: ActionContext, section: RefSection, ref: BranchRef)
     "separator",
     ...common,
     "separator",
+    ...ctx.remotes.map((r) => ({
+      label: `Push to ${r.name}`,
+      onSelect: () => void pushRef(ctx, r.name, ref.fullName, false),
+    })),
     { label: "Delete tag…", danger: true, onSelect: () => void deleteTag(ctx, ref.name) },
+    ...ctx.remotes.map((r) => ({
+      label: `Delete from ${r.name}…`,
+      danger: true,
+      onSelect: () => void pushRef(ctx, r.name, ref.fullName, true),
+    })),
   ];
 }

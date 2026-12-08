@@ -1,9 +1,10 @@
 import { useState } from "react";
-import type { RefSection } from "../lib/repoActions";
-import type { BranchRef, GraphOptions, RefList, StashAction, StashRef } from "../lib/types";
+import { splitRemoteRef, type RefSection } from "../lib/repoActions";
+import type { BranchRef, GraphOptions, RefList, Remote, StashAction, StashRef } from "../lib/types";
 
 interface Props {
   refs: RefList;
+  remotes: Remote[];
   options: GraphOptions;
   onOptions: (options: GraphOptions) => void;
   /** Select the commit `oid` in the graph. */
@@ -13,6 +14,8 @@ interface Props {
   onRefMenu: (section: RefSection, ref: BranchRef, x: number, y: number) => void;
   /** Double-click: check the ref out. */
   onCheckout: (section: RefSection, ref: BranchRef) => void;
+  onRemoteMenu: (remote: Remote, x: number, y: number) => void;
+  onAddRemote: () => void;
   busy: boolean;
 }
 
@@ -44,7 +47,7 @@ function buildTree(items: BranchRef[]): TreeNode[] {
 }
 
 export function Sidebar(props: Props) {
-  const { refs, options, onOptions, onJump, onStash, onRefMenu, onCheckout, busy } = props;
+  const { refs, remotes, options, onOptions, onJump, onStash, onRefMenu, onCheckout, busy } = props;
   const [filter, setFilter] = useState("");
   const [closed, setClosed] = useState(() => new Set<string>());
   const f = filter.toLowerCase();
@@ -138,25 +141,31 @@ Tracking ${r.upstream.name}${r.upstream.gone ? " (gone)" : ""}`
       );
     });
 
-  const remotesByName = new Map<string, BranchRef[]>();
+  const remotesByName = new Map<string, BranchRef[]>(remotes.map((r) => [r.name, []]));
   for (const r of refs.remote.filter(match)) {
-    const remote = r.name.split("/")[0];
-    remotesByName.set(remote, [
-      ...(remotesByName.get(remote) ?? []),
-      { ...r, name: r.name.slice(remote.length + 1) },
-    ]);
+    const [remote, name] = splitRemoteRef(remotes, r.name) ?? r.name.split(/\/(.*)/);
+    remotesByName.set(remote, [...(remotesByName.get(remote) ?? []), { ...r, name }]);
   }
   const stashes = refs.stashes.filter((s) => s.message.toLowerCase().includes(f));
 
-  const section = (key: string, title: string, count: number, body: React.ReactNode) => {
+  const section = (
+    key: string,
+    title: string,
+    count: number,
+    body: React.ReactNode,
+    extra?: React.ReactNode,
+  ) => {
     const open = !closed.has(key);
     return (
       <section className="side-section">
-        <button className="side-title" onClick={() => toggle(key)}>
-          <span className="chevron">{open ? "▾" : "▸"}</span>
-          {title}
-          <span className="count">{count}</span>
-        </button>
+        <div className="side-title-row">
+          <button className="side-title" onClick={() => toggle(key)}>
+            <span className="chevron">{open ? "▾" : "▸"}</span>
+            {title}
+            <span className="count">{count}</span>
+          </button>
+          {extra}
+        </div>
         {open && body}
       </section>
     );
@@ -181,12 +190,33 @@ Tracking ${r.upstream.name}${r.upstream.gone ? " (gone)" : ""}`
           "remote",
           "Remote",
           refs.remote.length,
-          [...remotesByName].map(([remote, items]) => (
-            <div key={remote}>
-              <div className="tree-folder static">☁ {remote}</div>
-              {renderTree(buildTree(items), "remote", 1, `remote/${remote}`)}
-            </div>
-          )),
+          [...remotesByName].map(([name, items]) => {
+            const remote = remotes.find((r) => r.name === name);
+            return (
+              <div key={name}>
+                <div
+                  className="tree-folder static"
+                  title={remote?.fetchUrl ?? undefined}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    if (remote) props.onRemoteMenu(remote, e.clientX, e.clientY);
+                  }}
+                >
+                  ☁ {name}
+                </div>
+                {renderTree(buildTree(items), "remote", 1, `remote/${name}`)}
+              </div>
+            );
+          }),
+          <button
+            className="side-add"
+            title="Add remote"
+            aria-label="Add remote"
+            disabled={busy}
+            onClick={props.onAddRemote}
+          >
+            +
+          </button>,
         )}
         {section(
           "tags",

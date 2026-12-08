@@ -71,8 +71,10 @@ behind a trait, so `gix` status can replace it once benchmarks favor it.
   `--format` with `%x00` separators) everywhere.
 - Network commands get `--progress`. Stderr is parsed into progress events
   (`Receiving objects: 42% (…)`) and streamed to the UI over a Tauri channel.
-- Every process is cancellable (killed via its handle), and its output is
-  redacted before logging (URLs with userinfo, tokens).
+- Network processes are cancellable: a `Cancel` token records the child's
+  pid, and cancelling kills the whole process tree (`taskkill /T /F`), since
+  git spawns `git-remote-https` and ssh children. Output is redacted before
+  logging (URLs with userinfo, tokens).
 - `GIT_ASKPASS` and `SSH_ASKPASS` point to a small bundled helper binary.
   It talks to the app over a named pipe to show a passphrase or credential
   prompt when GCM or ssh needs one.
@@ -281,8 +283,16 @@ picks up any Git changes made in the terminal.
   (recent repos) are persisted by Rust to Tauri's app config directory
   (`%APPDATA%\dev.trellis.app\settings.json`); per-viewer view preferences
   (diff layout, graph width) use `localStorage`.
-- Long operations return an op id immediately and stream progress events.
-  The UI shows a progress toast with Cancel.
+- Network operations (clone, fetch, pull, push) take an op id chosen by the
+  frontend and a `Channel<Progress>`. The command resolves when git exits;
+  meanwhile the UI shows the parsed progress with a Cancel button that calls
+  `cancel_op(op_id)`, and a cancelled op fails with the `cancelled` error
+  kind. Fetch and push do not take the session write lock, so local work
+  continues during them; pull does, because it changes the work tree.
+- Remotes are fetched in the background every 10 minutes while a repo is
+  open and idle; those failures are silent.
+- A rejected push offers a force push, which always uses
+  `--force-with-lease --force-if-includes`.
 
 ## Security
 

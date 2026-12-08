@@ -1,8 +1,22 @@
+import { Channel } from "@tauri-apps/api/core";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState } from "react";
 import { commands, events, type IpcError_Serialize } from "../bindings";
-import { errorMessage, shortOid } from "../lib/format";
-import { checkout, commitMenu, refMenu, remoteName, type ActionContext } from "../lib/repoActions";
+import { errorMessage, savePref, shortOid } from "../lib/format";
+import { nextOpId } from "../lib/network";
+import {
+  checkout,
+  commitMenu,
+  fetchRemote,
+  pull,
+  PULL_MODE_KEY,
+  pullModePref,
+  pushBranch,
+  refMenu,
+  remoteMenu,
+  remoteName,
+  type ActionContext,
+} from "../lib/repoActions";
 import type {
   GraphOptions,
   GraphRow,
@@ -11,8 +25,12 @@ import type {
   OpOutcome,
   OpState,
   OpenedRepo,
+  Progress,
+  PullMode,
   RefList,
+  Remote,
   Run,
+  RunNetwork,
   RunOptions,
   StashAction,
   StashRef,
@@ -37,6 +55,21 @@ const DEFAULT_OPTIONS: GraphOptions = {
   hideTags: false,
   hideStashes: false,
 };
+
+/** How often remotes are fetched in the background. */
+const AUTO_FETCH_MS = 10 * 60 * 1000;
+
+const PULL_LABELS: Record<PullMode, string> = {
+  fastForwardOnly: "Fast-forward only",
+  merge: "Merge",
+  rebase: "Rebase",
+};
+
+interface NetworkOp {
+  label: string;
+  opId: number;
+  progress: Progress | null;
+}
 
 interface Search {
   query: string;
@@ -64,10 +97,13 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
   const { toasts, push, dismiss } = useToasts();
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
+  const [network, setNetwork] = useState<NetworkOp | null>(null);
+  const [pullMode, setPullMode] = useState(pullModePref);
 
   const graphKey = `${id}:${reload}:${JSON.stringify(options)}`;
   const graph = useAsync<GraphSummary>(graphKey, () => commands.loadGraph(id, options));
   const refs = useAsync<RefList>(`${id}:${reload}`, () => commands.refs(id), String(id));
+  const remotes = useAsync<Remote[]>(`${id}:${reload}`, () => commands.remotes(id), String(id));
   const status = useAsync<WorkingStatus>(
     `${id}:${workTick}`,
     () => commands.status(id),
@@ -106,6 +142,7 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
     } catch (err) {
       const e = err as Partial<IpcError_Serialize> | undefined;
       if (e?.kind === "stale") push({ kind: "info", text: errorMessage(err) });
+      else if (e?.kind === "cancelled") push({ kind: "info", text: `${label} cancelled` });
       else
         push({
           kind: "error",
@@ -119,6 +156,35 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
       if (opts?.refs) setReload((r) => r + 1);
     }
   };
+
+  const runNetwork: RunNetwork = (label, fn, opts) => {
+    const opId = nextOpId();
+    const channel = new Channel<Progress>();
+    channel.onmessage = (progress) =>
+      setNetwork((n) => (n?.opId === opId ? { ...n, progress } : n));
+    setNetwork({ label, opId, progress: null });
+    return run(label, () => fn(opId, channel), opts).finally(() =>
+      setNetwork((n) => (n?.opId === opId ? null : n)),
+    );
+  };
+
+  // Keep remote-tracking branches fresh. Failures are silent; a manual fetch reports them.
+  const busyRef = useRef(busy);
+  useEffect(() => {
+    busyRef.current = busy;
+  }, [busy]);
+  const hasRemotes = (remotes.data?.length ?? 0) > 0;
+  useEffect(() => {
+    if (!hasRemotes) return;
+    const timer = setInterval(() => {
+      if (busyRef.current !== null) return;
+      commands
+        .fetch(id, nextOpId(), null, new Channel<Progress>())
+        .then(() => setReload((r) => r + 1))
+        .catch(() => {});
+    }, AUTO_FETCH_MS);
+    return () => clearInterval(timer);
+  }, [id, hasRemotes]);
 
   const stashAction = async (stash: StashRef, action: StashAction) => {
     if (
@@ -152,6 +218,8 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
     sessionId: id,
     refs: refs.data,
     run,
+    runNetwork,
+    remotes: remotes.data ?? [],
     openDialog: setDialog,
     onOutcome,
   };
@@ -277,6 +345,7 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
     }
   };
 
+  const headBranch = refs.data?.local.find((b) => b.name === refs.data?.headBranch);
   const highlight = search ? new Set(search.hits) : null;
   const filtered = options.soloRefs.length + options.hiddenRefs.length;
 
@@ -292,6 +361,57 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
         >
           ⟳ Refresh
         </button>
+        <span className="toolbar-group">
+          <button
+            disabled={busy !== null || !hasRemotes}
+            title="Fetch all remotes"
+            onClick={() => void fetchRemote(actions, null)}
+          >
+            Fetch
+          </button>
+          <span className="split-button">
+            <button
+              disabled={busy !== null || !headBranch?.upstream || headBranch.upstream.gone}
+              title={
+                headBranch?.upstream
+                  ? `Pull ${headBranch.upstream.name} (${PULL_LABELS[pullMode].toLowerCase()})`
+                  : "The current branch has no upstream"
+              }
+              onClick={() => void pull(actions, pullMode)}
+            >
+              Pull
+            </button>
+            <select
+              aria-label="Pull mode"
+              value={pullMode}
+              onChange={(e) => {
+                const mode = e.currentTarget.value as PullMode;
+                setPullMode(mode);
+                savePref(PULL_MODE_KEY, mode);
+              }}
+            >
+              {Object.entries(PULL_LABELS).map(([mode, label]) => (
+                <option key={mode} value={mode}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </span>
+          <button
+            disabled={busy !== null || !hasRemotes || !headBranch}
+            title={
+              headBranch?.upstream && !headBranch.upstream.gone
+                ? `Push to ${headBranch.upstream.name}`
+                : "Push the current branch"
+            }
+            onClick={() => headBranch && void pushBranch(actions, headBranch)}
+          >
+            Push
+            {headBranch?.upstream && headBranch.upstream.ahead > 0
+              ? ` ${headBranch.upstream.ahead}`
+              : ""}
+          </button>
+        </span>
         <button
           disabled={busy !== null || !refs.data?.headOid}
           title="Create a branch at HEAD"
@@ -392,9 +512,12 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
           onOptions={setOptions}
           onJump={(oid) => void jumpToOid(oid)}
           onStash={(s, action) => void stashAction(s, action)}
+          remotes={remotes.data ?? []}
           onRefMenu={(section, ref, x, y) =>
             setMenu({ x, y, items: refMenu(actions, section, ref) })
           }
+          onRemoteMenu={(remote, x, y) => setMenu({ x, y, items: remoteMenu(actions, remote) })}
+          onAddRemote={() => setDialog({ kind: "addRemote" })}
           onCheckout={(section, ref) =>
             void checkout(
               actions,
@@ -515,18 +638,25 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
           <p className="hint">Select a commit to see its details.</p>
         )}
       </aside>
-      {busy && <div className="busy">{busy}…</div>}
+      {network ? (
+        <div className="busy network" role="status">
+          <span>{network.label}…</span>
+          {network.progress && (
+            <span className="progress">
+              <span className="muted">{network.progress.phase}</span>
+              <progress max={100} value={network.progress.percent ?? undefined} />
+            </span>
+          )}
+          <button className="link" onClick={() => void commands.cancelOp(network.opId)}>
+            Cancel
+          </button>
+        </div>
+      ) : (
+        busy && <div className="busy">{busy}…</div>
+      )}
       <Toasts toasts={toasts} onDismiss={dismiss} />
       {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
-      {dialog && (
-        <RepoDialog
-          sessionId={id}
-          spec={dialog}
-          run={run}
-          onOutcome={onOutcome}
-          onClose={() => setDialog(null)}
-        />
-      )}
+      {dialog && <RepoDialog ctx={actions} spec={dialog} onClose={() => setDialog(null)} />}
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import type { Channel } from "@tauri-apps/api/core";
 import type * as B from "../bindings";
 
 // Commands return the `_Serialize` shapes; re-export them under plain names.
@@ -33,4 +34,13 @@ export type Run = <T>(
   opts?: RunOptions<T>,
 ) => Promise<T | undefined>;
 export type OpState = B.OpState_Serialize;
-export type { MergeMode, OpControl, OpOutcome, ResetMode } from "../bindings";
+export type { MergeMode, OpControl, OpOutcome, PullMode, ResetMode } from "../bindings";
+export type Remote = B.Remote_Serialize;
+export type PushOptions = B.PushOptions_Deserialize;
+
+/** Runs a cancellable network operation with a progress panel; otherwise like `Run`. */
+export type RunNetwork = <T>(
+  label: string,
+  fn: (opId: number, onProgress: Channel<Progress>) => Promise<T>,
+  opts?: RunOptions<T>,
+) => Promise<T | undefined>;

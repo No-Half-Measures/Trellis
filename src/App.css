@@ -80,7 +80,8 @@ button.link {
   color: var(--accent);
 }
 
-input {
+input,
+select {
   font: inherit;
   color: inherit;
   background: var(--bg);
@@ -394,6 +395,37 @@ pre.error {
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
+}
+
+.side-title-row {
+  display: flex;
+  align-items: center;
+}
+
+.side-add {
+  margin-right: 6px;
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+}
+
+.split-button {
+  display: inline-flex;
+}
+
+.split-button button {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.split-button select {
+  width: 22px;
+  padding: 0 2px;
+  border-left: 0;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  background: var(--panel-2);
 }
 
 .side-title .count {
@@ -1156,6 +1188,19 @@ p.small {
   border-radius: 4px;
   background: var(--panel);
   color: var(--muted);
+}
+
+.busy.network {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  z-index: 5;
+  min-width: 320px;
+  color: inherit;
+}
+
+.busy.network .progress progress {
+  width: 120px;
 }
 
 .toasts {

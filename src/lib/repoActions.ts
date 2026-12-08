@@ -227,6 +227,18 @@ function mergeItem(ctx: ActionContext, fullName: string, label: string): MenuIte
   };
 }
 
+/** Plain and interactive rebases of HEAD onto `onto` (a full ref name or an oid). */
+function rebaseItems(ctx: ActionContext, onto: string, label: string): MenuItem[] {
+  const head = ctx.refs?.headBranch;
+  if (!head) return [];
+  const open = (interactive: boolean) =>
+    ctx.openDialog({ kind: "rebase", onto, label, head, interactive });
+  return [
+    { label: `Rebase ${head} onto ${label}…`, onSelect: () => open(false) },
+    { label: `Interactively rebase ${head} onto ${label}…`, onSelect: () => open(true) },
+  ];
+}
+
 const copy = (text: string): MenuItem => ({
   label: "Copy commit SHA",
   onSelect: () => void navigator.clipboard?.writeText(text),
@@ -271,6 +283,7 @@ export function commitMenu(ctx: ActionContext, row: GraphRow): MenuItem[] {
     ...branches
       .filter((r) => r.kind === "remote" || r.name !== head)
       .map((r) => mergeItem(ctx, r.fullName, r.name)),
+    ...(isHead ? [] : rebaseItems(ctx, row.oid, shortOid(row.oid))),
     {
       label: head ? `Cherry-pick into ${head}` : "Cherry-pick",
       disabled: isHead,
@@ -313,6 +326,7 @@ export function refMenu(ctx: ActionContext, section: RefSection, ref: BranchRef)
             onSelect: () => void checkout(ctx, { kind: "local", name: ref.name }, ref.name),
           },
       isHead ? null : mergeItem(ctx, ref.fullName, ref.name),
+      ...(isHead ? [] : rebaseItems(ctx, ref.fullName, ref.name)),
       "separator",
       isHead && ref.upstream && !ref.upstream.gone
         ? { label: `Pull from ${ref.upstream.name}`, onSelect: () => void pull(ctx) }
@@ -360,6 +374,7 @@ export function refMenu(ctx: ActionContext, section: RefSection, ref: BranchRef)
         onSelect: () => void checkout(ctx, { kind: "remote", name }, name),
       },
       ...(merge ? [merge] : []),
+      ...rebaseItems(ctx, ref.fullName, name),
       "separator",
       ...common,
       ...(split
@@ -422,7 +437,7 @@ export function dropMenu(ctx: ActionContext, item: DragItem, target: DropTarget)
     if (!item.remote && item.name === into) return [];
     const merge = () =>
       ctx.openDialog({ kind: "merge", rev: item.fullName, label: item.name, into });
-    return [
+    const items: MenuItem[] = [
       {
         label: isHead
           ? `Merge ${item.name} into ${into}…`
@@ -432,6 +447,23 @@ export function dropMenu(ctx: ActionContext, item: DragItem, target: DropTarget)
         },
       },
     ];
+    if (!item.remote) {
+      const rebase = (interactive: boolean) => async () => {
+        if (await onBranch(ctx, item.name))
+          ctx.openDialog({
+            kind: "rebase",
+            onto: `refs/heads/${into}`,
+            label: into,
+            head: item.name,
+            interactive,
+          });
+      };
+      items.push(
+        { label: `Rebase ${item.name} onto ${into}…`, onSelect: rebase(false) },
+        { label: `Interactively rebase ${item.name} onto ${into}…`, onSelect: rebase(true) },
+      );
+    }
+    return items;
   }
 
   const label = `${shortOid(item.oid)} ${item.summary}`;

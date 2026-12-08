@@ -1,5 +1,5 @@
-//! Merge, cherry-pick, revert and reset, plus detection and control of an
-//! operation that stopped part-way (usually on conflicts).
+//! Merge, rebase, cherry-pick, revert and reset, plus detection and control
+//! of an operation that stopped part-way (on conflicts, or at an `edit` step).
 
 use std::path::Path;
 
@@ -60,13 +60,30 @@ pub(crate) fn op_state(git_dir: &Path) -> Option<OpState> {
     Some(OpState { kind, step: None })
 }
 
-/// How an operation that may stop on conflicts ended.
+/// How an operation that may stop part-way ended.
 #[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct OpOutcome {
-    /// It stopped on conflicts and is now in progress (see [`OpState`]).
+    /// It stopped and is now in progress (see [`OpState`]).
+    pub stopped: bool,
+    /// The working tree has unresolved conflicts.
     pub conflicts: bool,
     pub output: String,
+}
+
+impl OpOutcome {
+    /// The outcome of a command that finished with `output`, reading whether
+    /// it left an operation in progress or conflicts behind.
+    pub(crate) fn after(git: &Git, dir: &Path, git_dir: &Path, output: String) -> Self {
+        let conflicts = git
+            .run(dir, ["ls-files", "--unmerged", "-z"])
+            .is_ok_and(|o| !o.stdout.is_empty());
+        Self {
+            stopped: op_state(git_dir).is_some(),
+            conflicts,
+            output,
+        }
+    }
 }
 
 /// Refuses to start an operation while another is in progress, which would
@@ -80,18 +97,37 @@ pub(crate) fn ensure_idle(git_dir: &Path) -> Result<()> {
     }
 }
 
-/// Runs an operation that may stop on conflicts. A failure that leaves an
-/// operation in progress is reported as conflicts rather than an error.
-fn run_stoppable(git: &Git, dir: &Path, git_dir: &Path, args: &[&str]) -> Result<OpOutcome> {
-    match git.run(dir, args) {
-        Ok(out) => Ok(OpOutcome {
-            conflicts: false,
-            output: String::from_utf8_lossy(&out.stdout).trim().to_owned(),
-        }),
-        Err(Error::Command { stderr, .. }) if op_state(git_dir).is_some() => Ok(OpOutcome {
-            conflicts: true,
-            output: stderr,
-        }),
+/// Runs an operation that may stop part-way. A failure that leaves an
+/// operation in progress is reported as stopped rather than an error. With
+/// `interactive`, git's editors open in the app (see [`Git::run_interactive`]).
+fn run_stoppable(
+    git: &Git,
+    dir: &Path,
+    git_dir: &Path,
+    args: &[&str],
+    interactive: bool,
+) -> Result<OpOutcome> {
+    let result = if interactive {
+        git.run_interactive(dir, args)
+    } else {
+        git.run(dir, args)
+    };
+    match result {
+        Ok(out) => {
+            let mut output = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            // A rebase reports where it stopped on stderr.
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            if output.is_empty() {
+                output = stderr.trim().to_owned();
+            }
+            Ok(OpOutcome::after(git, dir, git_dir, output))
+        }
+        Err(Error::Command { stderr, .. }) if op_state(git_dir).is_some() => {
+            Ok(OpOutcome::after(git, dir, git_dir, stderr))
+        }
+        Err(Error::Command { stderr, .. }) if stderr.contains("problem with the editor") => {
+            Err(Error::Cancelled)
+        }
         Err(e) => Err(e),
     }
 }
@@ -129,7 +165,30 @@ pub(crate) fn merge(
         MergeMode::Squash => args.push("--squash"),
     }
     args.extend(["--end-of-options", &rev]);
-    run_stoppable(git, dir, git_dir, &args)
+    run_stoppable(git, dir, git_dir, &args, false)
+}
+
+/// Rebases HEAD onto `onto` (a full ref name or an oid). With `interactive`,
+/// the todo list opens in the editor first; `rebase_merges` recreates merge
+/// commits instead of flattening them.
+pub(crate) fn rebase(
+    git: &Git,
+    dir: &Path,
+    git_dir: &Path,
+    onto: &str,
+    interactive: bool,
+    rebase_merges: bool,
+) -> Result<OpOutcome> {
+    ensure_idle(git_dir)?;
+    let mut args = vec!["rebase"];
+    if interactive {
+        args.push("--interactive");
+    }
+    if rebase_merges {
+        args.push("--rebase-merges");
+    }
+    args.extend(["--end-of-options", onto]);
+    run_stoppable(git, dir, git_dir, &args, interactive)
 }
 
 /// `feature` for `refs/heads/feature` (or `origin/x` for a remote branch),
@@ -180,7 +239,7 @@ pub(crate) fn pick(
         args.extend(["-m", "1"]);
     }
     args.push(oid);
-    run_stoppable(git, dir, git_dir, &args)
+    run_stoppable(git, dir, git_dir, &args, false)
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, specta::Type, PartialEq, Eq)]
@@ -233,6 +292,7 @@ pub(crate) fn control(
                 OpControl::Abort => {
                     git.run(dir, ["bisect", "reset"])?;
                     Ok(OpOutcome {
+                        stopped: false,
                         conflicts: false,
                         output: String::new(),
                     })
@@ -249,8 +309,18 @@ pub(crate) fn control(
         OpControl::Skip => "--skip",
         OpControl::Abort => "--abort",
     };
+    if state.kind == OpKind::Rebase {
+        // Later steps may reword or squash, which needs the editor.
+        return run_stoppable(git, dir, git_dir, &[verb, flag], true);
+    }
     // Continue would open an editor for the message; accept git's default.
-    run_stoppable(git, dir, git_dir, &["-c", "core.editor=true", verb, flag])
+    run_stoppable(
+        git,
+        dir,
+        git_dir,
+        &["-c", "core.editor=true", verb, flag],
+        false,
+    )
 }
 
 #[cfg(test)]

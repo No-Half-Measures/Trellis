@@ -239,6 +239,20 @@ impl Session {
         self.write(|| sequence::merge(&self.git, &self.dir, &self.git_dir(), rev, mode))
     }
 
+    /// Rebases HEAD onto `onto`; see [`sequence::rebase`].
+    pub fn rebase(&self, onto: &str, interactive: bool, rebase_merges: bool) -> Result<OpOutcome> {
+        self.write(|| {
+            sequence::rebase(
+                &self.git,
+                &self.dir,
+                &self.git_dir(),
+                onto,
+                interactive,
+                rebase_merges,
+            )
+        })
+    }
+
     /// Cherry-picks (or with `revert`, reverts) commit `oid`.
     pub fn pick(&self, oid: &str, revert: bool) -> Result<OpOutcome> {
         let is_merge = self

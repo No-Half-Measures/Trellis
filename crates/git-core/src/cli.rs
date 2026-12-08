@@ -38,14 +38,18 @@ impl fmt::Display for GitVersion {
 pub struct Git {
     path: PathBuf,
     version: GitVersion,
-    askpass: Option<Arc<Askpass>>,
+    helper: Option<Arc<Helper>>,
 }
 
-/// A program that answers git's and ssh's credential and passphrase prompts
-/// during network commands (`GIT_ASKPASS` / `SSH_ASKPASS`).
+/// A program that lets the user answer git from the app: credential and
+/// passphrase prompts during network commands (`GIT_ASKPASS` /
+/// `SSH_ASKPASS`), and the todo list and messages of interactive commands
+/// (`GIT_SEQUENCE_EDITOR` / `GIT_EDITOR`).
 #[derive(Debug, Clone)]
-pub struct Askpass {
+pub struct Helper {
     pub program: PathBuf,
+    /// Shell command git runs as the editor, with the file appended.
+    pub editor: String,
     /// Extra environment the program needs, e.g. how to reach the app.
     pub env: Vec<(String, String)>,
 }
@@ -66,13 +70,13 @@ impl Git {
         Ok(Self {
             path,
             version,
-            askpass: None,
+            helper: None,
         })
     }
 
-    /// Sends prompts from network commands to `askpass`.
-    pub fn with_askpass(mut self, askpass: Askpass) -> Self {
-        self.askpass = Some(Arc::new(askpass));
+    /// Sends prompts and editor requests to `helper`.
+    pub fn with_helper(mut self, helper: Helper) -> Self {
+        self.helper = Some(Arc::new(helper));
         self
     }
 
@@ -111,6 +115,29 @@ impl Git {
         Ok(out)
     }
 
+    /// Like [`Git::run`], but git's editors open in the app via the helper.
+    /// Without a helper, git uses the editors configured in the repository.
+    pub(crate) fn run_interactive(&self, cwd: &Path, args: &[&str]) -> Result<Output> {
+        let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+        let mut cmd = self.command(cwd);
+        match &self.helper {
+            Some(helper) => {
+                cmd.env("GIT_EDITOR", &helper.editor)
+                    .env("GIT_SEQUENCE_EDITOR", &helper.editor)
+                    .envs(helper.env.iter().map(|(k, v)| (k, v)));
+            }
+            None => {
+                cmd.env_remove("GIT_EDITOR")
+                    .env_remove("GIT_SEQUENCE_EDITOR");
+            }
+        }
+        let out = spawn_output(cmd, &args, None)?;
+        if !out.status.success() {
+            return Err(command_error(&args, &out));
+        }
+        Ok(out)
+    }
+
     /// Runs git without checking its exit status.
     pub(crate) fn output(
         &self,
@@ -118,28 +145,31 @@ impl Git {
         args: &[OsString],
         input: Option<&[u8]>,
     ) -> Result<Output> {
-        let mut cmd = self.command(cwd);
-        cmd.args(args)
-            .stdin(if input.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = cmd.spawn()?;
-        let writer = input.map(|data| {
-            let mut stdin = child.stdin.take().expect("piped stdin");
-            let data = data.to_vec();
-            std::thread::spawn(move || stdin.write_all(&data))
-        });
-        let out = child.wait_with_output()?;
-        if let Some(w) = writer {
-            // A write error means git exited early; its status reports why.
-            let _ = w.join();
-        }
-        Ok(out)
+        spawn_output(self.command(cwd), args, input)
     }
+}
+
+fn spawn_output(mut cmd: Command, args: &[OsString], input: Option<&[u8]>) -> Result<Output> {
+    cmd.args(args)
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn()?;
+    let writer = input.map(|data| {
+        let mut stdin = child.stdin.take().expect("piped stdin");
+        let data = data.to_vec();
+        std::thread::spawn(move || stdin.write_all(&data))
+    });
+    let out = child.wait_with_output()?;
+    if let Some(w) = writer {
+        // A write error means git exited early; its status reports why.
+        let _ = w.join();
+    }
+    Ok(out)
 }
 
 /// Progress of a long-running command, parsed from git's `--progress` output.
@@ -238,11 +268,11 @@ impl Git {
         if cancel.quiet {
             // Git Credential Manager would otherwise show its sign-in window.
             cmd.env("GCM_INTERACTIVE", "never");
-        } else if let Some(askpass) = &self.askpass {
-            cmd.env("GIT_ASKPASS", &askpass.program)
-                .env("SSH_ASKPASS", &askpass.program)
+        } else if let Some(helper) = &self.helper {
+            cmd.env("GIT_ASKPASS", &helper.program)
+                .env("SSH_ASKPASS", &helper.program)
                 .env("SSH_ASKPASS_REQUIRE", "force")
-                .envs(askpass.env.iter().map(|(k, v)| (k, v)));
+                .envs(helper.env.iter().map(|(k, v)| (k, v)));
         }
         let mut child = cmd
             .args(&args)

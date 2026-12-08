@@ -211,6 +211,12 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
         text: `${what} stopped on conflicts. Resolve and stage them, then continue.`,
       });
       selectWip();
+    } else if (outcome.stopped) {
+      push({
+        kind: "info",
+        text: `${what} paused so you can amend the commit. Continue when ready.`,
+      });
+      selectWip();
     } else {
       push({ kind: "info", text: `${what} done`, detail: outcome.output || null });
     }

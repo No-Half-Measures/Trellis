@@ -46,13 +46,14 @@ export const commands = {
 	deleteTag: (sessionId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_tag", { sessionId, name }, options),
 	opState: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<OpState_Serialize | null>("op_state", { sessionId }, options),
 	merge: (sessionId: number, rev: string, mode: MergeMode, options?: InvokeOptions) => __TAURI_INVOKE<OpOutcome>("merge", { sessionId, rev, mode }, options),
+	rebase: (sessionId: number, onto: string, interactive: boolean, rebaseMerges: boolean, options?: InvokeOptions) => __TAURI_INVOKE<OpOutcome>("rebase", { sessionId, onto, interactive, rebaseMerges }, options),
 	pick: (sessionId: number, oid: string, revert: boolean, options?: InvokeOptions) => __TAURI_INVOKE<OpOutcome>("pick", { sessionId, oid, revert }, options),
 	reset: (sessionId: number, oid: string, mode: ResetMode, options?: InvokeOptions) => __TAURI_INVOKE<null>("reset", { sessionId, oid, mode }, options),
 	opControl: (sessionId: number, action: OpControl, options?: InvokeOptions) => __TAURI_INVOKE<OpOutcome>("op_control", { sessionId, action }, options),
 	/**  Cancels the network operation `op_id`, if it is still running. */
 	cancelOp: (opId: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("cancel_op", { opId }, options),
-	/**  Answers an `AskpassPrompt`; `None` cancels it. */
-	askpassReply: (id: number, answer: string | null, options?: InvokeOptions) => __TAURI_INVOKE<void>("askpass_reply", { id, answer }, options),
+	/**  Answers an `AskpassPrompt` or `EditRequest`; `None` cancels it. */
+	helperReply: (id: number, answer: string | null, options?: InvokeOptions) => __TAURI_INVOKE<void>("helper_reply", { id, answer }, options),
 	remotes: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<Remote_Serialize[]>("remotes", { sessionId }, options),
 	addRemote: (sessionId: number, name: string, url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("add_remote", { sessionId, name, url }, options),
 	removeRemote: (sessionId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_remote", { sessionId, name }, options),
@@ -66,17 +67,13 @@ export const commands = {
 
 /** Events */
 export const events = {
-	askpassClosed: makeEvent<AskpassClosed, AskpassClosed>("askpass-closed"),
 	askpassPrompt: makeEvent<AskpassPrompt, AskpassPrompt>("askpass-prompt"),
+	editRequest: makeEvent<EditRequest, EditRequest>("edit-request"),
+	helperClosed: makeEvent<HelperClosed, HelperClosed>("helper-closed"),
 	repoChanged: makeEvent<RepoChanged, RepoChanged>("repo-changed"),
 };
 
 /* Types */
-/**  The processes behind prompt `id` went away (e.g. the operation was cancelled). */
-export type AskpassClosed = {
-	id: number,
-};
-
 /**  git or ssh is waiting for an answer to `prompt`; reply with `askpass_reply`. */
 export type AskpassPrompt = {
 	id: number,
@@ -230,6 +227,23 @@ export type DiffSide =
 "unstaged" | 
 /**  Index vs. HEAD (`git diff --cached`). */
 "staged";
+
+/**  What git opened the editor for. */
+export type EditPurpose = 
+/**  An interactive rebase's todo list. */
+"todo" | 
+/**  A commit message. */
+"message";
+
+/**
+ *  git is waiting for the user to edit `content`; reply with the new text
+ *  via `helper_reply`.
+ */
+export type EditRequest = {
+	id: number,
+	purpose: EditPurpose,
+	content: string,
+};
 
 export type ErrorKind = "gitNotFound" | "gitTooOld" | "notARepo" | "command" | 
 /**  The data the action was based on changed; refresh and retry. */
@@ -388,6 +402,11 @@ export type HeadInfo_Serialize = {
 	summary: string | null,
 };
 
+/**  The processes behind request `id` went away (e.g. the operation was cancelled). */
+export type HelperClosed = {
+	id: number,
+};
+
 export type Hunk = Hunk_Serialize | Hunk_Deserialize;
 
 /**  Lines chosen in one hunk. `lines: None` selects the whole hunk. */
@@ -461,9 +480,11 @@ export type OpControl = "continue" | "skip" | "abort";
 
 export type OpKind = "merge" | "rebase" | "cherryPick" | "revert" | "bisect";
 
-/**  How an operation that may stop on conflicts ended. */
+/**  How an operation that may stop part-way ended. */
 export type OpOutcome = {
-	/**  It stopped on conflicts and is now in progress (see [`OpState`]). */
+	/**  It stopped and is now in progress (see [`OpState`]). */
+	stopped: boolean,
+	/**  The working tree has unresolved conflicts. */
 	conflicts: boolean,
 	output: string,
 };

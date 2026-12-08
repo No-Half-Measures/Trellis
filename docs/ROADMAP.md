@@ -61,9 +61,9 @@ are rough. Each phase ends with a usable build and a tagged pre-release.
 
 ## Phase 4 — Rebase & conflicts (3–4 weeks)
 
-- Interactive rebase editor (all actions, reorder, `--rebase-merges`)
-- Sequence/editor helper binary
-- Conflict list, 3-way merge editor, external merge tool option
+- [x] Interactive rebase editor (all actions, reorder, `--rebase-merges`)
+- [x] Sequence/editor helper (`trellis.exe --trellis-edit`)
+- [ ] Conflict list, 3-way merge editor, external merge tool option
 
 **Exit:** resolve a multi-commit rebase with conflicts entirely in-app.
 

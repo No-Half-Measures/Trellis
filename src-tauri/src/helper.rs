@@ -1,15 +1,19 @@
-//! Credential and passphrase prompts from git and ssh.
+//! Answers git from the app: credential and passphrase prompts, and the
+//! todo lists and messages that interactive commands open in an editor.
 //!
 //! Network commands run with `GIT_ASKPASS` and `SSH_ASKPASS` pointing at this
-//! executable. Started that way, Trellis opens no window: it sends the prompt
-//! to the running app over a named pipe, prints the answer for git, and exits.
-//! The pipe name is random and requests must carry a random token, both
-//! passed only in the environment of the git process.
+//! executable, and interactive ones with it as `GIT_EDITOR` (plus
+//! `--trellis-edit`). Started that way, Trellis opens no window: it sends the
+//! request to the running app over a named pipe, prints the answer or writes
+//! the edited file for git, and exits. The pipe name is random and requests
+//! must carry a random token, both passed only in the environment of the git
+//! process.
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, BufRead, BufReader, Write};
+use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -19,15 +23,40 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
 use tokio::sync::watch;
 
-const PIPE_ENV: &str = "TRELLIS_ASKPASS_PIPE";
-const TOKEN_ENV: &str = "TRELLIS_ASKPASS_TOKEN";
-/// Longest request the server reads; prompts are one short line.
-const MAX_REQUEST: u64 = 64 * 1024;
+const PIPE_ENV: &str = "TRELLIS_HELPER_PIPE";
+const TOKEN_ENV: &str = "TRELLIS_HELPER_TOKEN";
+/// The argument that selects editor mode, followed by the file to edit.
+const EDIT_FLAG: &str = "--trellis-edit";
+/// Longest request the server reads; todo lists and messages are small.
+const MAX_REQUEST: u64 = 16 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
 struct Request {
     token: String,
-    prompt: String,
+    ask: Ask,
+}
+
+/// What the helper asks the user.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "type")]
+enum Ask {
+    Prompt {
+        prompt: String,
+    },
+    Edit {
+        purpose: EditPurpose,
+        content: String,
+    },
+}
+
+/// What git opened the editor for.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum EditPurpose {
+    /// An interactive rebase's todo list.
+    Todo,
+    /// A commit message.
+    Message,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -35,14 +64,26 @@ struct Reply {
     answer: Option<String>,
 }
 
-/// If this process was started as an askpass helper, answers the prompt and
+/// If git started this process as the helper, answers its request and
 /// returns the exit code.
 pub fn helper_main() -> Option<i32> {
     let pipe = std::env::var_os(PIPE_ENV)?;
     let token = std::env::var(TOKEN_ENV).ok()?;
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|a| a == EDIT_FLAG) {
+        let path = Path::new(args.get(1)?);
+        return Some(match edit(&pipe, &token, path) {
+            Ok(()) => 0,
+            // Cancelled, or the app is gone: git abandons the command.
+            Err(_) => 1,
+        });
+    }
     // git and ssh pass the prompt as the only argument.
-    let prompt = std::env::args().nth(1).unwrap_or_default();
-    Some(match ask(&pipe, &token, &prompt) {
+    let prompt = args
+        .first()
+        .map(|a| a.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Some(match ask(&pipe, &token, Ask::Prompt { prompt }) {
         Ok(Some(answer)) => {
             let mut out = io::stdout().lock();
             match writeln!(out, "{answer}").and_then(|_| out.flush()) {
@@ -55,11 +96,35 @@ pub fn helper_main() -> Option<i32> {
     })
 }
 
-fn ask(pipe: &OsStr, token: &str, prompt: &str) -> io::Result<Option<String>> {
+/// Lets the user edit `path` in the app and saves the result.
+fn edit(pipe: &OsStr, token: &str, path: &Path) -> io::Result<()> {
+    let content = String::from_utf8_lossy(&std::fs::read(path)?).into_owned();
+    let purpose = if path.file_name().is_some_and(|n| n == "git-rebase-todo") {
+        EditPurpose::Todo
+    } else {
+        EditPurpose::Message
+    };
+    match ask(pipe, token, Ask::Edit { purpose, content })? {
+        Some(text) => std::fs::write(path, text),
+        None => Err(io::ErrorKind::Interrupted.into()),
+    }
+}
+
+/// The shell command git runs as its editor: this executable in editor mode,
+/// quoted for git's `sh`.
+pub fn editor_command(exe: &Path) -> String {
+    let exe = exe
+        .to_string_lossy()
+        .replace('\\', "/")
+        .replace('\'', r"'\''");
+    format!("'{exe}' {EDIT_FLAG}")
+}
+
+fn ask(pipe: &OsStr, token: &str, ask: Ask) -> io::Result<Option<String>> {
     let mut file = connect(pipe)?;
     let mut request = serde_json::to_string(&Request {
         token: token.to_owned(),
-        prompt: prompt.to_owned(),
+        ask,
     })?;
     request.push('\n');
     file.write_all(request.as_bytes())?;
@@ -125,31 +190,42 @@ pub struct AskpassPrompt {
     pub kind: PromptKind,
 }
 
-/// The processes behind prompt `id` went away (e.g. the operation was cancelled).
+/// git is waiting for the user to edit `content`; reply with the new text
+/// via `helper_reply`.
 #[derive(Clone, Debug, Serialize, specta::Type, tauri_specta::Event)]
 #[serde(rename_all = "camelCase")]
-pub struct AskpassClosed {
+pub struct EditRequest {
+    pub id: u32,
+    pub purpose: EditPurpose,
+    pub content: String,
+}
+
+/// The processes behind request `id` went away (e.g. the operation was cancelled).
+#[derive(Clone, Debug, Serialize, specta::Type, tauri_specta::Event)]
+#[serde(rename_all = "camelCase")]
+pub struct HelperClosed {
     pub id: u32,
 }
 
-pub enum AskpassEvent {
+pub enum HelperEvent {
     Prompt(AskpassPrompt),
-    Closed(AskpassClosed),
+    Edit(EditRequest),
+    Closed(HelperClosed),
 }
 
-type OnEvent = Arc<dyn Fn(AskpassEvent) + Send + Sync>;
+type OnEvent = Arc<dyn Fn(HelperEvent) + Send + Sync>;
 /// `None` until answered; then the answer, where `None` means cancelled.
 type Answer = Option<Option<String>>;
 
-/// A prompt shown to the user, possibly awaited by several helpers.
+/// A request shown to the user, possibly awaited by several helpers.
 struct Pending {
-    prompt: String,
+    ask: Ask,
     waiters: usize,
     answer: watch::Sender<Answer>,
 }
 
 /// The app side: a named-pipe server that turns helper requests into events.
-pub struct AskpassServer {
+pub struct HelperServer {
     pipe: String,
     token: String,
     pending: Mutex<HashMap<u32, Pending>>,
@@ -166,11 +242,11 @@ fn random_hex() -> String {
     format!("{:016x}{:016x}", word(), word())
 }
 
-impl AskpassServer {
+impl HelperServer {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             pipe: format!(
-                r"\\.\pipe\trellis-askpass-{}-{}",
+                r"\\.\pipe\trellis-helper-{}-{}",
                 std::process::id(),
                 random_hex()
             ),
@@ -180,10 +256,12 @@ impl AskpassServer {
         })
     }
 
-    /// The git-core configuration that routes prompts to this server.
-    pub fn config(&self) -> io::Result<git_core::Askpass> {
-        Ok(git_core::Askpass {
-            program: std::env::current_exe()?,
+    /// The git-core configuration that routes requests to this server.
+    pub fn config(&self) -> io::Result<git_core::Helper> {
+        let program = std::env::current_exe()?;
+        Ok(git_core::Helper {
+            editor: editor_command(&program),
+            program,
             env: vec![
                 (PIPE_ENV.to_owned(), self.pipe.clone()),
                 (TOKEN_ENV.to_owned(), self.token.clone()),
@@ -191,15 +269,15 @@ impl AskpassServer {
         })
     }
 
-    /// Answers prompt `id`; `None` cancels it.
+    /// Answers request `id`; `None` cancels it.
     pub fn reply(&self, id: u32, answer: Option<String>) {
-        if let Some(p) = self.pending.lock().expect("askpass lock").remove(&id) {
+        if let Some(p) = self.pending.lock().expect("helper lock").remove(&id) {
             p.answer.send_replace(Some(answer));
         }
     }
 
     /// Starts accepting helper connections on the async runtime.
-    pub fn serve(self: &Arc<Self>, on_event: impl Fn(AskpassEvent) + Send + Sync + 'static) {
+    pub fn serve(self: &Arc<Self>, on_event: impl Fn(HelperEvent) + Send + Sync + 'static) {
         let this = self.clone();
         let on_event: OnEvent = Arc::new(on_event);
         tauri::async_runtime::spawn(async move {
@@ -212,7 +290,7 @@ impl AskpassServer {
             let mut server = match create(true) {
                 Ok(s) => s,
                 Err(e) => {
-                    eprintln!("askpass: cannot create pipe: {e}");
+                    eprintln!("helper: cannot create pipe: {e}");
                     return;
                 }
             };
@@ -222,7 +300,7 @@ impl AskpassServer {
                 let next = match create(false) {
                     Ok(s) => s,
                     Err(e) => {
-                        eprintln!("askpass: cannot create pipe: {e}");
+                        eprintln!("helper: cannot create pipe: {e}");
                         return;
                     }
                 };
@@ -234,13 +312,13 @@ impl AskpassServer {
         });
     }
 
-    /// Registers a waiter for `prompt`. An identical prompt that is still
+    /// Registers a waiter for `ask`. An identical request that is still
     /// unanswered is shared rather than shown twice: two fetches from the same
     /// host want the same password, and some antivirus products run a
     /// sandboxed copy of the helper alongside the real one.
-    fn wait_for(&self, prompt: &str) -> (u32, watch::Receiver<Answer>, bool) {
-        let mut pending = self.pending.lock().expect("askpass lock");
-        if let Some((&id, p)) = pending.iter_mut().find(|(_, p)| p.prompt == prompt) {
+    fn wait_for(&self, ask: &Ask) -> (u32, watch::Receiver<Answer>, bool) {
+        let mut pending = self.pending.lock().expect("helper lock");
+        if let Some((&id, p)) = pending.iter_mut().find(|(_, p)| p.ask == *ask) {
             p.waiters += 1;
             return (id, p.answer.subscribe(), false);
         }
@@ -249,7 +327,7 @@ impl AskpassServer {
         pending.insert(
             id,
             Pending {
-                prompt: prompt.to_owned(),
+                ask: ask.clone(),
                 waiters: 1,
                 answer,
             },
@@ -259,7 +337,7 @@ impl AskpassServer {
 
     /// A waiter went away; returns whether it was the last one.
     fn leave(&self, id: u32) -> bool {
-        let mut pending = self.pending.lock().expect("askpass lock");
+        let mut pending = self.pending.lock().expect("helper lock");
         let Some(p) = pending.get_mut(&id) else {
             return false;
         };
@@ -285,13 +363,20 @@ impl AskpassServer {
             return;
         }
 
-        let (id, mut rx, new) = self.wait_for(&request.prompt);
+        let (id, mut rx, new) = self.wait_for(&request.ask);
         if new {
-            on_event(AskpassEvent::Prompt(AskpassPrompt {
-                id,
-                kind: prompt_kind(&request.prompt),
-                prompt: request.prompt,
-            }));
+            on_event(match request.ask {
+                Ask::Prompt { prompt } => HelperEvent::Prompt(AskpassPrompt {
+                    id,
+                    kind: prompt_kind(&prompt),
+                    prompt,
+                }),
+                Ask::Edit { purpose, content } => HelperEvent::Edit(EditRequest {
+                    id,
+                    purpose,
+                    content,
+                }),
+            });
         }
         let answer = tokio::select! {
             answer = rx.wait_for(Option::is_some) => {
@@ -300,7 +385,7 @@ impl AskpassServer {
             // The helper sends nothing more, so a read only finishes when it exits.
             _ = reader.read_u8() => {
                 if self.leave(id) {
-                    on_event(AskpassEvent::Closed(AskpassClosed { id }));
+                    on_event(HelperEvent::Closed(HelperClosed { id }));
                 }
                 return;
             }
@@ -338,22 +423,36 @@ mod tests {
         );
     }
 
+    fn prompt(text: &str) -> Ask {
+        Ask::Prompt {
+            prompt: text.into(),
+        }
+    }
+
+    #[test]
+    fn quotes_the_editor_for_sh() {
+        assert_eq!(
+            editor_command(Path::new(r"C:\Users\O'Neil\trellis.exe")),
+            r"'C:/Users/O'\''Neil/trellis.exe' --trellis-edit"
+        );
+    }
+
     #[test]
     fn identical_pending_prompts_are_shared() {
-        let server = AskpassServer::new();
-        let (a, _, new_a) = server.wait_for("Password: ");
-        let (b, _, new_b) = server.wait_for("Password: ");
-        let (c, _, new_c) = server.wait_for("Username: ");
+        let server = HelperServer::new();
+        let (a, _, new_a) = server.wait_for(&prompt("Password: "));
+        let (b, _, new_b) = server.wait_for(&prompt("Password: "));
+        let (c, _, new_c) = server.wait_for(&prompt("Username: "));
         assert_eq!((a, new_a, new_b, new_c), (b, true, false, true));
         assert_ne!(a, c);
         assert!(!server.leave(a));
         assert!(server.leave(a));
 
         // Once answered, the same prompt (e.g. a retry) is asked again.
-        let (d, rx, _) = server.wait_for("Username: ");
+        let (d, rx, _) = server.wait_for(&prompt("Username: "));
         server.reply(d, Some("me".into()));
         assert_eq!(*rx.borrow(), Some(Some("me".into())));
-        let (_, _, again) = server.wait_for("Username: ");
+        let (_, _, again) = server.wait_for(&prompt("Username: "));
         assert!(again);
     }
 }

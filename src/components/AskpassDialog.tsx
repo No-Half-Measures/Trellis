@@ -10,7 +10,7 @@ export function AskpassDialog() {
     const prompt = events.askpassPrompt.listen(({ payload }) =>
       setQueue((q) => (q.some((p) => p.id === payload.id) ? q : [...q, payload])),
     );
-    const closed = events.askpassClosed.listen(({ payload }) =>
+    const closed = events.helperClosed.listen(({ payload }) =>
       setQueue((q) => q.filter((p) => p.id !== payload.id)),
     );
     return () => {
@@ -23,7 +23,7 @@ export function AskpassDialog() {
   if (!current) return null;
 
   const answer = (text: string | null) => {
-    void commands.askpassReply(current.id, text);
+    void commands.helperReply(current.id, text);
     setQueue((q) => q.slice(1));
     setValue("");
   };

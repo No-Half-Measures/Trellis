@@ -21,7 +21,7 @@ mod watcher;
 mod worktree;
 
 pub use branch::CheckoutTarget;
-pub use cli::{Askpass, Cancel, Git, GitVersion, MIN_GIT_VERSION, Progress};
+pub use cli::{Cancel, Git, GitVersion, Helper, MIN_GIT_VERSION, Progress};
 pub use commit::{
     BlobContent, ChangeStatus, CommitDetails, CommitStats, FileChange, FileDiff, FileStat,
     Signature,

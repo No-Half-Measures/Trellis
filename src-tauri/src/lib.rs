@@ -1,5 +1,5 @@
-pub mod askpass;
 mod error;
+pub mod helper;
 mod settings;
 
 use std::collections::HashMap;
@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use askpass::{AskpassClosed, AskpassEvent, AskpassPrompt, AskpassServer};
 use error::IpcError;
 use git_core::{
     Blame, BlobContent, Cancel, CheckoutTarget, CommitDetails, CommitOptions, CommitResult,
@@ -16,6 +15,7 @@ use git_core::{
     PushOptions, RefList, Remote, RepoSummary, RepoWatcher, ResetMode, Session, StashAction,
     StashOptions, StatusFile, WorkingDiff, WorkingStatus,
 };
+use helper::{AskpassPrompt, EditRequest, HelperClosed, HelperEvent, HelperServer};
 use serde::Serialize;
 use settings::{RecentRepo, Settings};
 use tauri::ipc::Channel;
@@ -38,12 +38,12 @@ struct AppState {
     settings: Settings,
     /// Cancel tokens of running network operations, by frontend-chosen id.
     ops: Mutex<HashMap<u32, Cancel>>,
-    askpass: Arc<AskpassServer>,
+    helper: Arc<HelperServer>,
 }
 
-/// Runs the askpass helper if git started this process as one; see [`askpass`].
-pub fn askpass_helper() -> Option<i32> {
-    askpass::helper_main()
+/// Runs the helper if git started this process as one; see [`helper`].
+pub fn git_helper() -> Option<i32> {
+    helper::helper_main()
 }
 
 /// Registers a cancellable operation and removes it again when dropped.
@@ -236,11 +236,11 @@ fn cancel_op(state: State<'_>, op_id: u32) {
     }
 }
 
-/// Answers an `AskpassPrompt`; `None` cancels it.
+/// Answers an `AskpassPrompt` or `EditRequest`; `None` cancels it.
 #[tauri::command]
 #[specta::specta]
-fn askpass_reply(state: State<'_>, id: u32, answer: Option<String>) {
-    state.askpass.reply(id, answer);
+fn helper_reply(state: State<'_>, id: u32, answer: Option<String>) {
+    state.helper.reply(id, answer);
 }
 
 /// Defines a cancellable command that streams progress over `on_progress`.
@@ -391,6 +391,10 @@ session_command!(delete_tag(name: String) -> (), |s| s.delete_tag(&name));
 session_command!(op_state() -> Option<OpState>, |s| Ok::<_, git_core::Error>(s.op_state()));
 session_command!(merge(rev: String, mode: MergeMode) -> OpOutcome, |s| s
     .merge(&rev, mode));
+session_command!(
+    rebase(onto: String, interactive: bool, rebase_merges: bool) -> OpOutcome,
+    |s| s.rebase(&onto, interactive, rebase_merges)
+);
 session_command!(pick(oid: String, revert: bool) -> OpOutcome, |s| s
     .pick(&oid, revert));
 session_command!(reset(oid: String, mode: ResetMode) -> (), |s| s
@@ -409,7 +413,12 @@ session_command!(op_control(action: OpControl) -> OpOutcome, |s| s
 
 fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
-        .events(collect_events![RepoChanged, AskpassPrompt, AskpassClosed])
+        .events(collect_events![
+            RepoChanged,
+            AskpassPrompt,
+            EditRequest,
+            HelperClosed
+        ])
         .commands(collect_commands![
             git_info,
             startup_paths,
@@ -450,11 +459,12 @@ fn specta_builder() -> Builder<tauri::Wry> {
             delete_tag,
             op_state,
             merge,
+            rebase,
             pick,
             reset,
             op_control,
             cancel_op,
-            askpass_reply,
+            helper_reply,
             remotes,
             add_remote,
             remove_remote,
@@ -489,17 +499,19 @@ pub fn run() {
         .setup(move |app| {
             builder.mount_events(app);
             let config_dir = app.path().app_config_dir()?;
-            let askpass = AskpassServer::new();
+            let helper = HelperServer::new();
             let handle = app.handle().clone();
-            askpass.serve(move |event| {
+            helper.serve(move |event| {
                 let _ = match event {
-                    AskpassEvent::Prompt(e) => e.emit(&handle),
-                    AskpassEvent::Closed(e) => e.emit(&handle),
+                    HelperEvent::Prompt(e) => e.emit(&handle),
+                    HelperEvent::Edit(e) => e.emit(&handle),
+                    HelperEvent::Closed(e) => e.emit(&handle),
                 };
             });
-            // Without the helper, git still uses Git Credential Manager if configured.
-            let git = Git::discover().map(|git| match askpass.config() {
-                Ok(config) => git.with_askpass(config),
+            // Without the helper, git still uses Git Credential Manager if
+            // configured, and the user's own editors.
+            let git = Git::discover().map(|git| match helper.config() {
+                Ok(config) => git.with_helper(config),
                 Err(_) => git,
             });
             app.manage(AppState {
@@ -508,7 +520,7 @@ pub fn run() {
                 next_id: AtomicU32::new(1),
                 settings: Settings::load(&config_dir),
                 ops: Mutex::default(),
-                askpass,
+                helper,
             });
             Ok(())
         })

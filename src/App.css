@@ -1368,6 +1368,90 @@ p.small {
   cursor: pointer;
 }
 
+.modal.todo-editor,
+.modal.message-editor {
+  width: min(680px, calc(100vw - 32px));
+}
+
+.todo-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 50vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  list-style: none;
+}
+
+.todo-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 32px;
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.todo-row:last-child {
+  border-bottom: 0;
+}
+
+.todo-oid,
+.todo-other code {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.todo-subject {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo-drop .todo-subject,
+.todo-drop .todo-oid {
+  text-decoration: line-through;
+  opacity: 0.6;
+}
+
+.todo-squash,
+.todo-fixup {
+  padding-left: 24px;
+}
+
+.todo-move {
+  display: flex;
+  gap: 2px;
+}
+
+.todo-move button {
+  padding: 0 6px;
+}
+
+.todo-help {
+  font-size: 12px;
+}
+
+.message-editor textarea {
+  font-family: var(--mono);
+  resize: vertical;
+}
+
+.message-notes {
+  max-height: 140px;
+  margin: 0;
+  overflow: auto;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  white-space: pre-wrap;
+}
+
 .modal-actions {
   display: flex;
   justify-content: flex-end;

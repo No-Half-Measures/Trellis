@@ -130,14 +130,10 @@ pub(crate) fn pull(
         cancel,
         on_progress,
     ) {
-        Ok(output) => Ok(OpOutcome {
-            conflicts: false,
-            output,
-        }),
-        Err(Error::Command { stderr, .. }) if op_state(git_dir).is_some() => Ok(OpOutcome {
-            conflicts: true,
-            output: stderr,
-        }),
+        Ok(output) => Ok(OpOutcome::after(git, dir, git_dir, output)),
+        Err(Error::Command { stderr, .. }) if op_state(git_dir).is_some() => {
+            Ok(OpOutcome::after(git, dir, git_dir, stderr))
+        }
         Err(e) => Err(e),
     }
 }

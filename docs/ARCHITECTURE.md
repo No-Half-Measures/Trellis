@@ -66,7 +66,7 @@ behind a trait, so `gix` status can replace it once benchmarks favor it.
   values after `--end-of-options` or `--` so a branch named `--force` cannot
   inject options.
 - Environment: `GIT_TERMINAL_PROMPT=0` (credentials come from GCM's GUI or
-  the app's askpass), `GIT_OPTIONAL_LOCKS=0` for read-only background calls,
+  the app's helper), `GIT_OPTIONAL_LOCKS=0` for read-only background calls,
   `LC_ALL=C` for stable messages. Use machine formats (`-z`, porcelain v2,
   `--format` with `%x00` separators) everywhere.
 - Network commands get `--progress`. Stderr is parsed into progress events
@@ -75,15 +75,18 @@ behind a trait, so `gix` status can replace it once benchmarks favor it.
   pid, and cancelling kills the whole process tree (`taskkill /T /F`), since
   git spawns `git-remote-https` and ssh children. Output is redacted before
   logging (URLs with userinfo, tokens).
-- During network commands, `GIT_ASKPASS` and `SSH_ASKPASS` (with
-  `SSH_ASKPASS_REQUIRE=force`) point at `trellis.exe` itself. Started with
-  the askpass environment, it opens no window: it sends the prompt over a
-  named pipe (random name, `reject_remote_clients`, plus a random token) to
-  the running app, which shows a dialog and sends back the answer. Git
+- `trellis.exe` doubles as git's helper. During network commands,
+  `GIT_ASKPASS` and `SSH_ASKPASS` (with `SSH_ASKPASS_REQUIRE=force`) point
+  at it; during rebases, `GIT_EDITOR` and `GIT_SEQUENCE_EDITOR` run it with
+  `--trellis-edit <file>`. Started with the helper environment, it opens no
+  window: it sends the prompt or the file's content over a named pipe
+  (random name, `reject_remote_clients`, plus a random token) to the
+  running app, which shows a dialog and sends back the answer or the edited
+  text. Cancelling makes the helper exit 1, so git abandons the step. Git
   Credential Manager, when configured, still answers first with its own UI.
-  Identical prompts that are pending at the same time share one dialog
+  Identical requests that are pending at the same time share one dialog
   (two fetches from one host; some antivirus sandboxes run a twin of the
-  helper). Background fetches pass no askpass and set
+  helper). Background fetches pass no helper and set
   `GCM_INTERACTIVE=never`, so they fail instead of prompting.
 
 ## RepoSession
@@ -194,16 +197,21 @@ search 110 ms. linux.git has not been measured yet.
 
 ## Interactive rebase
 
-1. The UI builds a todo list (pick/reword/edit/squash/fixup/drop, order).
-2. Rust writes it to a temp file and runs
-   `git -c sequence.editor="<helper> todo <file>" rebase -i [--rebase-merges] <base>`.
-   The helper replaces Git's todo file with ours.
-3. `reword` and `squash` messages use `GIT_EDITOR=<helper> msg`. The helper
-   asks the app over the named pipe for the message the user already typed.
-4. Stops (edit, conflict, failed exec) surface through operation state. The
-   banner offers Continue / Skip / Abort, which map to `git rebase --continue`
-   etc. A rebase started in the terminal is detected the same way, so
-   GitKraken's "must finish where you started" limit does not apply.
+1. Rust runs `git rebase [-i] [--rebase-merges] --end-of-options <onto>`
+   with the helper as `GIT_SEQUENCE_EDITOR` and `GIT_EDITOR`.
+2. Git writes its todo list and runs the helper, which sends it to the app.
+   The todo editor parses it (pick/reword/edit/squash/fixup/drop, with
+   abbreviations), lets the user change actions and reorder commits, and
+   sends back the new list. With `--rebase-merges`, label/reset/merge lines
+   pin the order, so only actions can change.
+3. `reword`, `squash`, and continuing after a conflict open the message
+   editor the same way, showing git's comment lines as notes.
+4. Stops (edit, conflict, failed exec) surface through operation state and
+   the outcome's `stopped`/`conflicts` flags. The banner offers Continue /
+   Skip / Abort, which map to `git rebase --continue` etc. (continue runs
+   with the helper too, for later reword and squash steps). A rebase started
+   in the terminal is detected the same way, so GitKraken's "must finish
+   where you started" limit does not apply.
 
 ## Undo / redo (operation log)
 

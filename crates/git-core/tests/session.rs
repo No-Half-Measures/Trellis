@@ -817,7 +817,7 @@ mod branches_and_history {
         let m1 = f.commit("a.txt", "main\n", "m1");
 
         let out = s.merge("refs/heads/feat", MergeMode::Default).unwrap();
-        assert!(out.conflicts, "{}", out.output);
+        assert!(out.stopped && out.conflicts, "{}", out.output);
         assert_eq!(s.op_state().map(|o| o.kind), Some(OpKind::Merge));
         assert_eq!(s.status().unwrap().conflicted.len(), 1);
         // A second operation is refused rather than misreported.
@@ -850,6 +850,256 @@ mod branches_and_history {
         assert!(!out.conflicts);
         assert_eq!(s.op_state(), None);
         assert_eq!(f.run(&["log", "-1", "--format=%s"]), "f1: change a");
+    }
+
+    /// Makes git's editors copy `todo` over the todo list and `message` over
+    /// commit messages, standing in for the app's editor.
+    fn scripted_editors(f: &Fixture, todo: &str, message: &str) {
+        let dir = f.path().join(".git");
+        std::fs::write(dir.join("test-todo"), todo).unwrap();
+        std::fs::write(dir.join("test-msg"), message).unwrap();
+        let cp = |name: &str| {
+            let path = dir.join(name).to_string_lossy().replace('\\', "/");
+            format!("cp '{path}'")
+        };
+        f.run(&["config", "sequence.editor", &cp("test-todo")]);
+        f.run(&["config", "core.editor", &cp("test-msg")]);
+    }
+
+    #[test]
+    fn rebase_onto_branch() {
+        let f = Fixture::new();
+        let c1 = f.commit(
+            "a.txt", "a
+", "c1",
+        );
+        let s = f.session();
+        s.create_branch("feat", &c1, true).unwrap();
+        f.commit(
+            "b.txt", "b
+", "f1",
+        );
+        s.checkout(&CheckoutTarget::Local {
+            name: "main".into(),
+        })
+        .unwrap();
+        let m1 = f.commit(
+            "c.txt", "c
+", "m1",
+        );
+        s.checkout(&CheckoutTarget::Local {
+            name: "feat".into(),
+        })
+        .unwrap();
+
+        let out = s.rebase("refs/heads/main", false, false).unwrap();
+        assert!(!out.stopped && !out.conflicts, "{}", out.output);
+        assert_eq!(f.run(&["rev-parse", "HEAD~1"]), m1);
+        assert_eq!(f.run(&["log", "-1", "--format=%s"]), "f1");
+        // Another rebase while idle and up to date is a no-op, not an error.
+        assert!(!s.rebase(&m1, false, false).unwrap().stopped);
+    }
+
+    #[test]
+    fn rebase_merges_keeps_merge_commits() {
+        let f = Fixture::new();
+        let c1 = f.commit(
+            "a.txt", "a
+", "c1",
+        );
+        let s = f.session();
+        s.create_branch("feat", &c1, true).unwrap();
+        f.commit(
+            "f.txt", "f
+", "f1",
+        );
+        s.checkout(&CheckoutTarget::Local {
+            name: "main".into(),
+        })
+        .unwrap();
+        f.commit(
+            "m.txt", "m
+", "m1",
+        );
+        f.run(&["merge", "-q", "--no-ff", "-m", "Merge feat", "feat"]);
+        let merged = head(&f);
+        s.create_branch("base", &c1, true).unwrap();
+        let b1 = f.commit(
+            "b.txt", "b
+", "b1",
+        );
+        s.checkout(&CheckoutTarget::Local {
+            name: "main".into(),
+        })
+        .unwrap();
+
+        s.rebase("refs/heads/base", false, true).unwrap();
+        assert_eq!(
+            f.run(&["rev-list", "--count", "--merges", &format!("{b1}..HEAD")]),
+            "1"
+        );
+        s.reset(&merged, ResetMode::Hard).unwrap();
+        s.rebase("refs/heads/base", false, false).unwrap();
+        assert_eq!(
+            f.run(&["rev-list", "--count", "--merges", &format!("{b1}..HEAD")]),
+            "0"
+        );
+    }
+
+    #[test]
+    fn interactive_rebase_reorders_rewords_and_squashes() {
+        let f = Fixture::new();
+        let c1 = f.commit(
+            "a.txt", "a
+", "c1",
+        );
+        let x = f.commit(
+            "x.txt", "x
+", "x",
+        );
+        let y = f.commit(
+            "y.txt", "y
+", "y",
+        );
+        let z = f.commit(
+            "z.txt", "z
+", "z",
+        );
+        scripted_editors(
+            &f,
+            &format!(
+                "pick {z} z
+reword {x} x
+fixup {y} y
+"
+            ),
+            "x reworded
+",
+        );
+        let s = f.session();
+
+        let out = s.rebase(&c1, true, false).unwrap();
+        assert!(!out.stopped, "{}", out.output);
+        assert_eq!(
+            f.run(&["log", "--format=%s", &format!("{c1}..HEAD")]),
+            "x reworded
+z"
+        );
+        assert_eq!(
+            f.run(&["ls-tree", "--name-only", "HEAD"]),
+            "a.txt
+x.txt
+y.txt
+z.txt"
+        );
+    }
+
+    #[test]
+    fn interactive_rebase_edit_step_then_continue() {
+        let f = Fixture::new();
+        let c1 = f.commit(
+            "a.txt", "a
+", "c1",
+        );
+        let x = f.commit(
+            "x.txt", "x
+", "x",
+        );
+        let y = f.commit(
+            "y.txt", "y
+", "y",
+        );
+        scripted_editors(
+            &f,
+            &format!(
+                "edit {x} x
+pick {y} y
+"
+            ),
+            "unused
+",
+        );
+        let s = f.session();
+
+        let out = s.rebase(&c1, true, false).unwrap();
+        assert!(out.stopped && !out.conflicts, "{}", out.output);
+        assert_eq!(s.op_state().map(|o| o.kind), Some(OpKind::Rebase));
+        let out = s.op_control(OpControl::Continue).unwrap();
+        assert!(!out.stopped, "{}", out.output);
+        assert_eq!(head(&f), y);
+    }
+
+    #[test]
+    fn cancelled_todo_leaves_nothing_in_progress() {
+        let f = Fixture::new();
+        let c1 = f.commit(
+            "a.txt", "a
+", "c1",
+        );
+        let x = f.commit(
+            "x.txt", "x
+", "x",
+        );
+        f.run(&["config", "sequence.editor", "false"]);
+        let s = f.session();
+
+        assert!(matches!(s.rebase(&c1, true, false), Err(Error::Cancelled)));
+        assert_eq!(s.op_state(), None);
+        assert_eq!(head(&f), x);
+    }
+
+    #[test]
+    fn rebase_conflicts_then_continue() {
+        let f = Fixture::new();
+        let c1 = f.commit(
+            "a.txt", "a
+", "c1",
+        );
+        let s = f.session();
+        s.create_branch("feat", &c1, true).unwrap();
+        f.commit(
+            "a.txt", "feat
+", "f1",
+        );
+        f.commit(
+            "b.txt", "b
+", "f2",
+        );
+        s.checkout(&CheckoutTarget::Local {
+            name: "main".into(),
+        })
+        .unwrap();
+        f.commit(
+            "a.txt", "main
+", "m1",
+        );
+        s.checkout(&CheckoutTarget::Local {
+            name: "feat".into(),
+        })
+        .unwrap();
+        // Continuing after conflicts lets the user edit the message.
+        scripted_editors(
+            &f,
+            "",
+            "f1 resolved
+",
+        );
+
+        let out = s.rebase("refs/heads/main", false, false).unwrap();
+        assert!(out.stopped && out.conflicts, "{}", out.output);
+        f.write(
+            "a.txt",
+            "resolved
+",
+        );
+        s.stage(&[]).unwrap();
+        let out = s.op_control(OpControl::Continue).unwrap();
+        assert!(!out.stopped && !out.conflicts, "{}", out.output);
+        assert_eq!(
+            f.run(&["log", "--format=%s", "main..HEAD"]),
+            "f2
+f1 resolved"
+        );
     }
 
     #[test]

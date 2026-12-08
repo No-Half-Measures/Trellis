@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { commands } from "./bindings";
 import { AskpassDialog } from "./components/AskpassDialog";
+import { EditorDialog } from "./components/EditorDialog";
 import { RepoView } from "./components/RepoView";
 import { Welcome } from "./components/Welcome";
 import type { OpenedRepo } from "./lib/types";
@@ -111,6 +112,7 @@ export default function App() {
           )}
         </span>
       </footer>
+      <EditorDialog />
       <AskpassDialog />
     </div>
   );

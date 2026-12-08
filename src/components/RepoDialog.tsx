@@ -9,6 +9,7 @@ export type DialogSpec =
   | { kind: "createTag"; target: string; label: string }
   | { kind: "reset"; oid: string; label: string; branch: string | null }
   | { kind: "merge"; rev: string; label: string; into: string }
+  | { kind: "rebase"; onto: string; label: string; head: string; interactive: boolean }
   | { kind: "upstream"; name: string; current: string | null; remotes: string[] }
   | { kind: "push"; branch: string; remote?: string }
   | { kind: "addRemote" }
@@ -52,6 +53,8 @@ export function RepoDialog({ ctx, spec, onClose }: Props) {
   const [checkout, setCheckout] = useState(true);
   const [reset, setReset] = useState<ResetMode>("mixed");
   const [merge, setMerge] = useState<MergeMode>("default");
+  const [interactive, setInteractive] = useState(spec.kind === "rebase" && spec.interactive);
+  const [rebaseMerges, setRebaseMerges] = useState(false);
 
   /** Runs the action; the dialog stays open if it fails so input is not lost. */
   const submit = async (e: FormEvent) => {
@@ -96,6 +99,17 @@ export function RepoDialog({ ctx, spec, onClose }: Props) {
         if (outcome) onOutcome("Merge", outcome);
         ok = outcome;
         break;
+      }
+      case "rebase": {
+        // Close first: an interactive rebase opens the todo editor while it runs.
+        onClose();
+        const outcome = await run(
+          "Rebasing",
+          () => commands.rebase(id, spec.onto, interactive, rebaseMerges),
+          { refs: true },
+        );
+        if (outcome) onOutcome("Rebase", outcome);
+        return;
       }
       case "push":
         ok = await push(ctx, {
@@ -243,6 +257,34 @@ export function RepoDialog({ ctx, spec, onClose }: Props) {
               </span>
             </label>
           ))}
+        </>
+      );
+      break;
+    case "rebase":
+      title = `Rebase ${spec.head} onto ${spec.label}`;
+      action = interactive ? "Edit commits…" : "Rebase";
+      valid = true;
+      body = (
+        <>
+          <p className="muted">
+            Replays the commits on {spec.head} that are not on {spec.label} on top of it.
+          </p>
+          <label className="toggle">
+            <input
+              type="checkbox"
+              checked={interactive}
+              onChange={(e) => setInteractive(e.currentTarget.checked)}
+            />
+            Interactive: reorder, edit, squash or drop commits first
+          </label>
+          <label className="toggle">
+            <input
+              type="checkbox"
+              checked={rebaseMerges}
+              onChange={(e) => setRebaseMerges(e.currentTarget.checked)}
+            />
+            Keep merge commits (--rebase-merges)
+          </label>
         </>
       );
       break;

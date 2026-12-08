@@ -4,7 +4,7 @@ An open-source desktop Git client for Windows, with a visual commit graph,
 drag-and-drop branching, interactive rebase, a 3-way merge editor and
 GitHub/GitLab pull requests.
 
-Status: **Phase 0 complete; Phase 1 (read-only viewer) next.** See [docs/ROADMAP.md](docs/ROADMAP.md).
+Status: **Phase 1 (read-only viewer) done; Phase 2 (working tree and commit) next.** See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 - [Product design](docs/DESIGN.md)
 - [Architecture](docs/ARCHITECTURE.md)
@@ -22,8 +22,14 @@ cargo test             # Rust tests (uses the system git for fixtures)
 npm run build          # type-check and build the frontend
 ```
 
-Layout: `src/` is the React frontend, `src-tauri/` the Tauri shell, and
-`crates/git-core/` the Git engine.
+Layout: `src/` is the React frontend, `src-tauri/` the Tauri shell,
+`crates/git-core/` the Git engine and `crates/graph/` the commit graph
+layout. Passing a repository path opens it on launch, e.g.
+`target/debug/trellis.exe C:/src/repo` (with `npm run dev` serving the
+frontend for debug builds).
+
+To time the graph pipeline on a real repository:
+`cargo run --release -p git-core --example graph_bench -- <repo>`.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the full check list.
 

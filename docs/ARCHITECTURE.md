@@ -4,7 +4,7 @@
 
 ```
 ┌──────────────────────── WebView2 (React + TS) ───────────────────────┐
-│ UI components ─ stores (Zustand) ─ query cache (TanStack Query)       │
+│ UI components ─ useAsync data hooks ─ component state                 │
 │ Canvas graph · CodeMirror 6 diff/merge · xterm.js terminal · cmdk     │
 └───────────────▲──────────────────────────────┬────────────────────────┘
                 │ events / channels            │ typed commands (tauri-specta)
@@ -25,8 +25,8 @@
         .git directory  ◄──────────── system git (Git for Windows ≥ 2.40)
 ```
 
-Only `crates/git-core` and `src-tauri` exist in the initial scaffold. The
-other crates are added in the phase that needs them.
+`crates/git-core`, `crates/graph` and `src-tauri` exist so far. The other
+crates are added in the phase that needs them.
 
 ## Process and crate layout
 
@@ -99,48 +99,66 @@ One `RepoSession` per open repo tab, held in Tauri state behind an
 
 ## Commit graph pipeline (100k+ commits)
 
-1. **Walk** (gix): all refs (+ HEAD, stashes), topological order with date
-   tiebreaks. Produce a compact `Vec<CommitNode { oid_idx, parents:
-   SmallVec<[u32;2]>, time, author_idx }>`. OIDs and authors are interned.
-   The commit-graph file makes this mostly a memory scan.
-2. **Layout** (`crates/graph`): one pass assigns each commit a column and
-   produces per-row edge segments:
-   - Keep `lanes: Vec<Option<target_oid_idx>>`.
-   - A commit takes the leftmost lane expecting it, or a new free lane. Other
-     lanes expecting the same commit converge into it (merge-in edges).
-   - The first parent inherits the commit's lane. Each additional parent
-     reuses a lane already expecting that parent, or claims the leftmost free
-     lane (branch-out edge).
-   - Free lanes are compacted lazily, so lines do not jump sideways.
-   - Color = lane index at the branch start (stable per branch line).
-   Output per row: `node_col: u16`, `color: u8`,
-   `edges: SmallVec<[(from_col, to_col, color, kind)]>`. That is O(n) time
-   and about 40 bytes per row.
-3. **Paging:** the layout lives in Rust. The frontend calls
-   `graph_rows(session, start, count)` and receives rows plus commit
-   summaries (subject, author, time, refs) for the visible window ± 200 rows.
-   Nothing proportional to the full history crosses IPC.
-4. **First paint:** stream the first 2,000 laid-out rows while the walk
-   continues. Rows above the frontier are stable because layout is a single
-   forward pass.
-5. **Refresh:** on `RefsChanged`, relayout in the background and swap
-   atomically. The selection is preserved by OID.
-6. **Rendering:** a virtualized list (TanStack Virtual) of DOM rows for text
-   columns, plus one `<canvas>` for lanes covering the visible window and
-   redrawn on scroll. That avoids per-row SVG nodes.
-7. **Search/filter** runs in Rust over the in-memory list (message, author,
-   OID prefix, date). It returns matching row indices. `file:` and `change:`
-   (pickaxe) use `git log -S/-G -- path` through the CLI and stream results.
-8. **Hide/solo branch:** recompute layout from the chosen ref subset. The
-   walk is cached, so layout alone is fast.
+Implemented in Phase 1 (`crates/graph`, `crates/git-core/src/history.rs`).
+
+1. **Walk** (gix): tips are local branches, remote branches, tags and HEAD,
+   filtered by the hide/solo options. gix walks them in date order (`git log
+   --date-order`: children before parents, newest first otherwise), using the
+   commit-graph file when present. Date order keeps unrelated histories such
+   as git.git's `todo` branch from stretching every lane above them. Only ids
+   and parent ids are read; commit objects are decoded per visible page.
+2. **Stashes** are spliced in directly above the commit they were made on,
+   with that commit as their only parent; their index and untracked commits
+   stay out of the graph.
+3. **Layout** (`crates/graph`): one forward pass assigns each row a column.
+   - Keep `lanes: Vec<Option<(target_row, color)>>`.
+   - A commit takes the leftmost lane heading to it, or the leftmost free
+     lane. Every other lane heading to it ends there (incoming edges).
+   - The first parent continues in the commit's lane. Each other parent joins
+     a lane already heading to it, or claims the leftmost free lane with a
+     new color (outgoing edges).
+   - Freed lanes are reused in place rather than compacted, so lines never
+     shift sideways. The cost is width: git.git peaks at ~280 columns versus
+     ~158 for `git log --graph`.
+   - Only edges that touch a node are stored (about 2–3 per row). Lanes that
+     pass through a row are reconstructed for a page by replaying from a
+     checkpoint of the lane state taken every 256 rows, so memory is O(rows),
+     not O(rows × lanes).
+4. **Paging:** the layout lives in Rust. The frontend calls
+   `graph_rows(session, start, count)` per 200-row page and receives node,
+   edges, passes, refs and the decoded subject/author/time. Nothing
+   proportional to the full history crosses IPC.
+5. **Refresh:** currently manual (F5); the watcher arrives in Phase 2. The
+   selection is preserved by OID.
+6. **Rendering:** a virtualized list (TanStack Virtual) of DOM rows plus one
+   sticky `<canvas>` for the visible window's lanes, redrawn on scroll. The
+   graph column is resizable; lanes beyond its width are pinned to the edge
+   and their nodes drawn hollow.
+7. **Search** runs in Rust over the graph's commits (`message:`, `author:`,
+   `commit:`, `before:`, `after:`, `@me`, bare words), decoding each commit.
+   `file:` and `change:` (pickaxe `-S`) run `git log` from the graph's tips,
+   passed on stdin, and intersect the result. At most 5,000 hits are
+   returned.
+8. **Hide/solo** rebuilds the graph from the chosen ref subset; the walk is
+   fast enough not to need caching.
+
+Measured with `cargo run --release -p git-core --example graph_bench --
+<repo>` on git.git (86,568 commits, blobless clone, commit-graph written):
+open 8 ms, walk + layout 240 ms, a 200-row page 1.5–2 ms, a `message:`
+search 110 ms. linux.git has not been measured yet.
 
 ## Diff, blame, merge editor
 
-- Diffs are computed in Rust (`gix` diff / `imara-diff`, histogram) and sent
-  as hunks with line numbers and intraline ranges. They are rendered with
-  **CodeMirror 6**: unified view, split view through `@codemirror/merge`,
-  syntax highlighting by language, virtualized for huge files. Binary files
-  get a placeholder; images get side-by-side, swipe and onion-skin views.
+- **Phase 1 (read-only):** Rust sends both sides of a file (text, image as a
+  data URL, or binary/too-large markers; 8 MB cap) and **CodeMirror 6**
+  computes and renders the diff: split view (`MergeView`) or unified
+  (`unifiedMergeView`), unchanged regions collapsed, syntax highlighting by
+  file name. Images are shown side by side. Blobs missing from a partial
+  clone are read with `git cat-file`, which fetches them from the promisor
+  remote.
+- **Phase 2:** partial staging needs hunks in Rust, so line diffs move to
+  `gix` / `imara-diff` (histogram) and are sent as hunks with intraline
+  ranges.
 - Partial staging builds a patch from the selected hunks or lines and
   applies it with `git apply --cached` (`--reverse` to unstage). Line ends
   follow the file's original encoding.
@@ -237,10 +255,14 @@ picks up any Git changes made in the terminal.
 - Commands and types are generated with `tauri-specta`. Errors are a typed
   enum (`GitError { kind, message, stderr? }`) that the UI maps to toasts and
   dialogs.
-- Read results live in TanStack Query, keyed by
-  `[sessionId, kind, version, …args]`. Watcher events bump versions.
-- UI state (layout, selection, open tabs, palette) lives in Zustand.
-  Settings are persisted by Rust to `%APPDATA%\Trellis\settings.json`.
+- Read results are fetched with a small `useAsync(key, fn)` hook, where the
+  key encodes every input (session, oid, path, a reload counter). Watcher
+  events will bump that counter in Phase 2. A query library can replace it
+  if caching across views becomes necessary.
+- UI state (selection, open tabs, search) is React component state. Settings
+  (recent repos) are persisted by Rust to Tauri's app config directory
+  (`%APPDATA%\dev.trellis.app\settings.json`); per-viewer view preferences
+  (diff layout, graph width) use `localStorage`.
 - Long operations return an op id immediately and stream progress events.
   The UI shows a progress toast with Cancel.
 

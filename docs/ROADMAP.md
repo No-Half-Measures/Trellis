@@ -17,18 +17,24 @@ are rough. Each phase ends with a usable build and a tagged pre-release.
 
 ## Phase 1 — Read-only viewer (4–6 weeks)
 
-- Repo tabs, open/clone/init dialogs, recent repos
-- Left panel: local/remote branches, tags, stashes (read-only)
-- `crates/graph` lane layout + paging + canvas renderer
-- Commit details panel, file tree, unified/split diff (CodeMirror 6)
-- File history and blame
-- Commit search and filters; hide/solo branches
-- Benchmark harness on linux.git; hit first-paint and scroll targets
+- [x] Repo tabs, open/clone/init, recent repos, `trellis <path>` on launch
+- [x] Left panel: local/remote branches (folder tree), tags, stashes, filter
+- [x] `crates/graph` lane layout + paging + canvas renderer
+- [x] Commit details panel, changed files, split/unified diff (CodeMirror 6),
+      image diff
+- [x] File history (follows renames) and blame
+- [x] Commit search (`message:` `author:` `file:` `change:` `commit:`
+      `before:` `after:` `@me`) and remote/tag/stash filters; hide/solo refs
+- [x] Benchmark harness (`graph_bench` example); git.git measured
+- [ ] Measure linux.git against the first-paint and scroll targets
+- [ ] Deferred from the design table: change-size bar, configurable
+      columns, compact mode, dim merges, file tree view of changes
 
 **Exit:** browsing linux.git is smooth.
 
 ## Phase 2 — Working tree & commit (3–4 weeks)
 
+- Move line diffs into Rust (hunks), needed for partial staging
 - Watcher + status (porcelain v2), WIP row in graph
 - Stage/unstage file, hunk, line; discard; add to .gitignore
 - Commit editor (summary/body guides, amend, sign-off); hooks output shown

@@ -605,3 +605,239 @@ fn watcher_reports_worktree_and_ref_changes() {
     }
     assert!(refs);
 }
+
+mod branches_and_history {
+    use super::Fixture;
+    use git_core::{CheckoutTarget, Error, MergeMode, OpControl, OpKind, ResetMode};
+
+    fn head(f: &Fixture) -> String {
+        f.run(&["rev-parse", "HEAD"])
+    }
+
+    fn branch(f: &Fixture) -> String {
+        f.run(&["branch", "--show-current"])
+    }
+
+    #[test]
+    fn create_checkout_rename_delete() {
+        let f = Fixture::new();
+        let c1 = f.commit("a.txt", "a\n", "c1");
+        let s = f.session();
+
+        s.create_branch("topic", &c1, false).unwrap();
+        assert_eq!(branch(&f), "main");
+        s.create_branch("other", &c1, true).unwrap();
+        assert_eq!(branch(&f), "other");
+        s.checkout(&CheckoutTarget::Local {
+            name: "topic".into(),
+        })
+        .unwrap();
+        assert_eq!(branch(&f), "topic");
+        s.rename_branch("other", "renamed").unwrap();
+        s.delete_branch("renamed", false).unwrap();
+        let refs = s.refs().unwrap();
+        let names: Vec<_> = refs.local.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(names, ["main", "topic"]);
+
+        s.checkout(&CheckoutTarget::Detached { oid: c1.clone() })
+            .unwrap();
+        assert_eq!(branch(&f), "");
+        assert_eq!(s.refs().unwrap().head_branch, None);
+    }
+
+    #[test]
+    fn option_like_names_are_not_options() {
+        let f = Fixture::new();
+        let c1 = f.commit("a.txt", "a\n", "c1");
+        let s = f.session();
+        let err = s.create_branch("--force", &c1, false).unwrap_err();
+        assert!(matches!(err, Error::Command { .. }), "{err}");
+        assert!(s.delete_branch("-D", false).is_err());
+        assert!(s.create_branch("ok", "--all", false).is_err());
+    }
+
+    #[test]
+    fn upstream_tracking_counts() {
+        let f = Fixture::new();
+        let c1 = f.commit("a.txt", "a\n", "c1");
+        let s = f.session();
+        s.create_branch("base", &c1, false).unwrap();
+        f.commit("a.txt", "b\n", "c2");
+        s.set_upstream("main", Some("base")).unwrap();
+        let main = s
+            .refs()
+            .unwrap()
+            .local
+            .into_iter()
+            .find(|b| b.name == "main")
+            .unwrap();
+        let up = main.upstream.unwrap();
+        assert_eq!((up.name.as_str(), up.ahead, up.behind), ("base", 1, 0));
+        s.set_upstream("main", None).unwrap();
+        let main = s
+            .refs()
+            .unwrap()
+            .local
+            .into_iter()
+            .find(|b| b.name == "main")
+            .unwrap();
+        assert!(main.upstream.is_none());
+    }
+
+    #[test]
+    fn checkout_remote_creates_tracking_branch() {
+        let f = Fixture::new();
+        let c1 = f.commit("a.txt", "a\n", "c1");
+        f.run(&[
+            "remote",
+            "add",
+            "origin",
+            "https://example.invalid/repo.git",
+        ]);
+        f.run(&["update-ref", "refs/remotes/origin/feat", &c1]);
+        let s = f.session();
+        s.checkout(&CheckoutTarget::Remote {
+            name: "origin/feat".into(),
+        })
+        .unwrap();
+        assert_eq!(branch(&f), "feat");
+        assert_eq!(
+            f.run(&["rev-parse", "--abbrev-ref", "feat@{upstream}"]),
+            "origin/feat"
+        );
+        // Checking out again switches to the existing local branch.
+        s.checkout(&CheckoutTarget::Local {
+            name: "main".into(),
+        })
+        .unwrap();
+        s.checkout(&CheckoutTarget::Remote {
+            name: "origin/feat".into(),
+        })
+        .unwrap();
+        assert_eq!(branch(&f), "feat");
+    }
+
+    #[test]
+    fn tags() {
+        let f = Fixture::new();
+        let c1 = f.commit("a.txt", "a\n", "c1");
+        let s = f.session();
+        s.create_tag("light", &c1, None).unwrap();
+        s.create_tag("v1", &c1, Some("Release one")).unwrap();
+        assert_eq!(f.run(&["cat-file", "-t", "v1"]), "tag");
+        assert_eq!(f.run(&["cat-file", "-t", "light"]), "commit");
+        s.delete_tag("light").unwrap();
+        let tags: Vec<_> = s.refs().unwrap().tags.into_iter().map(|t| t.name).collect();
+        assert_eq!(tags, ["v1"]);
+    }
+
+    #[test]
+    fn merge_modes() {
+        let f = Fixture::new();
+        let c1 = f.commit("a.txt", "a\n", "c1");
+        let s = f.session();
+        s.create_branch("feat", &c1, true).unwrap();
+        let f1 = f.commit("b.txt", "b\n", "f1");
+        s.checkout(&CheckoutTarget::Local {
+            name: "main".into(),
+        })
+        .unwrap();
+
+        let out = s
+            .merge("refs/heads/feat", MergeMode::NoFastForward)
+            .unwrap();
+        assert!(!out.conflicts);
+        assert_eq!(f.run(&["rev-list", "--count", "--merges", "HEAD"]), "1");
+        assert_eq!(f.run(&["log", "-1", "--format=%s"]), "Merge branch 'feat'");
+
+        // A tag with the branch's name must not be merged instead.
+        s.reset(&c1, ResetMode::Hard).unwrap();
+        s.create_tag("feat", &c1, None).unwrap();
+        s.merge("refs/heads/feat", MergeMode::NoFastForward)
+            .unwrap();
+        assert_eq!(f.run(&["rev-parse", "HEAD^2"]), f1);
+        s.delete_tag("feat").unwrap();
+
+        s.reset(&c1, ResetMode::Hard).unwrap();
+        s.merge("refs/heads/feat", MergeMode::FastForwardOnly)
+            .unwrap();
+        assert_eq!(head(&f), f1);
+    }
+
+    #[test]
+    fn merge_conflict_then_abort() {
+        let f = Fixture::new();
+        let c1 = f.commit("a.txt", "a\n", "c1");
+        let s = f.session();
+        s.create_branch("feat", &c1, true).unwrap();
+        f.commit("a.txt", "feat\n", "f1");
+        s.checkout(&CheckoutTarget::Local {
+            name: "main".into(),
+        })
+        .unwrap();
+        let m1 = f.commit("a.txt", "main\n", "m1");
+
+        let out = s.merge("refs/heads/feat", MergeMode::Default).unwrap();
+        assert!(out.conflicts, "{}", out.output);
+        assert_eq!(s.op_state().map(|o| o.kind), Some(OpKind::Merge));
+        assert_eq!(s.status().unwrap().conflicted.len(), 1);
+        // A second operation is refused rather than misreported.
+        assert!(s.pick(&c1, true).is_err());
+
+        s.op_control(OpControl::Abort).unwrap();
+        assert_eq!(s.op_state(), None);
+        assert_eq!(head(&f), m1);
+    }
+
+    #[test]
+    fn cherry_pick_conflict_then_continue() {
+        let f = Fixture::new();
+        let c1 = f.commit("a.txt", "a\n", "c1");
+        let s = f.session();
+        s.create_branch("feat", &c1, true).unwrap();
+        let f1 = f.commit("a.txt", "feat\n", "f1: change a");
+        s.checkout(&CheckoutTarget::Local {
+            name: "main".into(),
+        })
+        .unwrap();
+        f.commit("a.txt", "main\n", "m1");
+
+        let out = s.pick(&f1, false).unwrap();
+        assert!(out.conflicts);
+        assert_eq!(s.op_state().map(|o| o.kind), Some(OpKind::CherryPick));
+        f.write("a.txt", "resolved\n");
+        s.stage(&[]).unwrap();
+        let out = s.op_control(OpControl::Continue).unwrap();
+        assert!(!out.conflicts);
+        assert_eq!(s.op_state(), None);
+        assert_eq!(f.run(&["log", "-1", "--format=%s"]), "f1: change a");
+    }
+
+    #[test]
+    fn revert_and_reset() {
+        let f = Fixture::new();
+        let c1 = f.commit("a.txt", "a\n", "c1");
+        let c2 = f.commit("a.txt", "b\n", "c2");
+        let s = f.session();
+        s.pick(&c2, true).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(f.path().join("a.txt")).unwrap(),
+            "a\n"
+        );
+        assert!(
+            f.run(&["log", "-1", "--format=%s"])
+                .starts_with("Revert \"c2\"")
+        );
+
+        s.reset(&c1, ResetMode::Soft).unwrap();
+        assert_eq!(head(&f), c1);
+        // c2's change and its revert cancel out, so nothing is left staged.
+        assert!(s.status().unwrap().is_clean());
+        s.reset(&c2, ResetMode::Mixed).unwrap();
+        assert_eq!(head(&f), c2);
+        assert_eq!(s.status().unwrap().unstaged.len(), 1);
+        s.reset(&c2, ResetMode::Hard).unwrap();
+        assert!(s.status().unwrap().is_clean());
+        assert!(s.op_control(OpControl::Abort).is_err());
+    }
+}

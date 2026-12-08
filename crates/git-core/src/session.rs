@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
+use crate::branch::{self, CheckoutTarget};
 use crate::cli::Git;
 use crate::commit::{self, BlobContent, CommitDetails, FileDiff};
 use crate::error::{Error, Result};
@@ -9,6 +10,7 @@ use crate::log::{self, Blame, FileHistoryEntry};
 use crate::patch::{self, DiffSide, HunkSelection, LineAction, WorkingDiff};
 use crate::refs::{self, RefList};
 use crate::repo::{self, RepoSummary};
+use crate::sequence::{self, MergeMode, OpControl, OpOutcome, OpState, ResetMode};
 use crate::status::{self, StatusFile, WorkingStatus};
 use crate::watcher::{RepoChange, RepoWatcher};
 use crate::worktree::{self, CommitOptions, CommitResult, StashAction, StashOptions};
@@ -190,5 +192,65 @@ impl Session {
 
     pub fn stash_action(&self, index: u32, oid: &str, action: StashAction) -> Result<()> {
         self.write(|| worktree::stash_action(&self.git, &self.dir, index, oid, action))
+    }
+
+    fn git_dir(&self) -> PathBuf {
+        self.repo.to_thread_local().git_dir().to_owned()
+    }
+
+    pub fn checkout(&self, target: &CheckoutTarget) -> Result<()> {
+        self.write(|| branch::checkout(&self.git, &self.dir, target))
+    }
+
+    pub fn create_branch(&self, name: &str, start: &str, checkout: bool) -> Result<()> {
+        self.write(|| branch::create_branch(&self.git, &self.dir, name, start, checkout))
+    }
+
+    pub fn rename_branch(&self, old: &str, new: &str) -> Result<()> {
+        self.write(|| branch::rename_branch(&self.git, &self.dir, old, new))
+    }
+
+    pub fn delete_branch(&self, name: &str, force: bool) -> Result<()> {
+        self.write(|| branch::delete_branch(&self.git, &self.dir, name, force))
+    }
+
+    pub fn set_upstream(&self, name: &str, upstream: Option<&str>) -> Result<()> {
+        self.write(|| branch::set_upstream(&self.git, &self.dir, name, upstream))
+    }
+
+    pub fn create_tag(&self, name: &str, target: &str, message: Option<&str>) -> Result<()> {
+        self.write(|| branch::create_tag(&self.git, &self.dir, name, target, message))
+    }
+
+    pub fn delete_tag(&self, name: &str) -> Result<()> {
+        self.write(|| branch::delete_tag(&self.git, &self.dir, name))
+    }
+
+    pub fn op_state(&self) -> Option<OpState> {
+        sequence::op_state(&self.git_dir())
+    }
+
+    pub fn merge(&self, rev: &str, mode: MergeMode) -> Result<OpOutcome> {
+        self.write(|| sequence::merge(&self.git, &self.dir, &self.git_dir(), rev, mode))
+    }
+
+    /// Cherry-picks (or with `revert`, reverts) commit `oid`.
+    pub fn pick(&self, oid: &str, revert: bool) -> Result<OpOutcome> {
+        let is_merge = self
+            .repo()
+            .find_commit(commit::parse_oid(oid)?)
+            .map_err(Error::gix)?
+            .parent_ids()
+            .count()
+            > 1;
+        self.write(|| sequence::pick(&self.git, &self.dir, &self.git_dir(), oid, revert, is_merge))
+    }
+
+    pub fn reset(&self, oid: &str, mode: ResetMode) -> Result<()> {
+        self.write(|| sequence::reset(&self.git, &self.dir, oid, mode))
+    }
+
+    pub fn op_control(&self, action: OpControl) -> Result<OpOutcome> {
+        self.write(|| sequence::control(&self.git, &self.dir, &self.git_dir(), action))
     }
 }

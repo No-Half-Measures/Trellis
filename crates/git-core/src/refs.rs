@@ -28,6 +28,19 @@ pub struct BranchRef {
     pub full_name: String,
     /// The commit this ref points to (tags are peeled).
     pub target: String,
+    /// The tracked branch, for local branches that have one.
+    pub upstream: Option<Upstream>,
+}
+
+#[derive(Debug, Clone, Serialize, specta::Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Upstream {
+    /// Short name, e.g. `origin/main`.
+    pub name: String,
+    pub ahead: u32,
+    pub behind: u32,
+    /// The upstream branch no longer exists.
+    pub gone: bool,
 }
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
@@ -66,13 +79,21 @@ pub(crate) fn resolve_refs(repo: &gix::Repository, git: &Git, dir: &Path) -> Res
                     name: r.name().shorten().to_string(),
                     full_name: r.name().as_bstr().to_string(),
                     target: commit.id.to_string(),
+                    upstream: None,
                 },
                 commit.id,
             ));
         }
         Ok::<_, Error>(refs)
     };
-    let local = collect(platform.local_branches().map_err(Error::gix)?, false)?;
+    let mut local = collect(platform.local_branches().map_err(Error::gix)?, false)?;
+    let upstreams = list_upstreams(git, dir)?;
+    for (b, _) in &mut local {
+        b.upstream = upstreams
+            .iter()
+            .find(|(full, _)| *full == b.full_name)
+            .map(|(_, u)| u.clone());
+    }
     let remote = collect(platform.remote_branches().map_err(Error::gix)?, true)?;
     let tags = collect(platform.tags().map_err(Error::gix)?, false)?;
 
@@ -107,6 +128,44 @@ pub(crate) fn resolve_refs(repo: &gix::Repository, git: &Git, dir: &Path) -> Res
     })
 }
 
+/// Upstream and ahead/behind counts of each local branch that has one.
+fn list_upstreams(git: &Git, dir: &Path) -> Result<Vec<(String, Upstream)>> {
+    let out = git.run(
+        dir,
+        [
+            "for-each-ref",
+            "--format=%(refname)%1f%(upstream:short)%1f%(upstream:track,nobracket)",
+            "refs/heads",
+        ],
+    )?;
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(parse_upstream)
+        .collect())
+}
+
+fn parse_upstream(line: &str) -> Option<(String, Upstream)> {
+    let mut f = line.splitn(3, '');
+    let full = f.next()?.to_owned();
+    let name = f.next().filter(|n| !n.is_empty())?.to_owned();
+    let track = f.next().unwrap_or_default();
+    let count = |key: &str| {
+        track
+            .split(", ")
+            .find_map(|part| part.strip_prefix(key)?.trim().parse().ok())
+            .unwrap_or(0)
+    };
+    Some((
+        full,
+        Upstream {
+            name,
+            ahead: count("ahead "),
+            behind: count("behind "),
+            gone: track == "gone",
+        },
+    ))
+}
+
 fn list_stashes(git: &Git, dir: &Path) -> Result<Vec<StashRef>> {
     let out = git.run(dir, ["stash", "list", "--format=%H%x1f%P%x1f%gs"])?;
     Ok(String::from_utf8_lossy(&out.stdout)
@@ -124,4 +183,24 @@ fn list_stashes(git: &Git, dir: &Path) -> Result<Vec<StashRef>> {
             })
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_upstream_tracking() {
+        let (full, up) = parse_upstream("refs/heads/mainorigin/mainahead 2, behind 1").unwrap();
+        assert_eq!(full, "refs/heads/main");
+        assert_eq!(
+            (up.name.as_str(), up.ahead, up.behind, up.gone),
+            ("origin/main", 2, 1, false)
+        );
+        let (_, up) = parse_upstream("refs/heads/xorigin/xgone").unwrap();
+        assert!(up.gone);
+        let (_, up) = parse_upstream("refs/heads/yorigin/y").unwrap();
+        assert_eq!((up.ahead, up.behind), (0, 0));
+        assert!(parse_upstream("refs/heads/z").is_none());
+    }
 }

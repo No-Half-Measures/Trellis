@@ -3,6 +3,7 @@
 //! Reads go through gitoxide (`gix`); writes and config-sensitive operations
 //! go through the system `git` CLI. See `docs/ARCHITECTURE.md`.
 
+mod branch;
 mod cli;
 mod commit;
 mod error;
@@ -12,11 +13,13 @@ mod ops;
 mod patch;
 mod refs;
 mod repo;
+mod sequence;
 mod session;
 mod status;
 mod watcher;
 mod worktree;
 
+pub use branch::CheckoutTarget;
 pub use cli::{Git, GitVersion, MIN_GIT_VERSION};
 pub use commit::{BlobContent, ChangeStatus, CommitDetails, FileChange, FileDiff, Signature};
 pub use error::{Error, Result};
@@ -24,8 +27,9 @@ pub use history::{GraphEdge, GraphOptions, GraphRow, GraphSummary, RefKind, RefL
 pub use log::{Blame, BlameCommit, BlameLine, FileHistoryEntry};
 pub use ops::{Progress, clone_repo, init_repo};
 pub use patch::{DiffLine, DiffSide, Hunk, HunkSelection, LineAction, LineKind, WorkingDiff};
-pub use refs::{BranchRef, RefList, StashRef};
+pub use refs::{BranchRef, RefList, StashRef, Upstream};
 pub use repo::{HeadInfo, RepoSummary, open_repo};
+pub use sequence::{MergeMode, OpControl, OpKind, OpOutcome, OpState, ResetMode};
 pub use session::Session;
 pub use status::{FileStatus, StatusFile, WorkingStatus};
 pub use watcher::{RepoChange, RepoWatcher};

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { RefSection } from "../lib/repoActions";
 import type { BranchRef, GraphOptions, RefList, StashAction, StashRef } from "../lib/types";
 
 interface Props {
@@ -8,6 +9,10 @@ interface Props {
   /** Select the commit `oid` in the graph. */
   onJump: (oid: string) => void;
   onStash: (stash: StashRef, action: StashAction) => void;
+  /** Right-click on a branch or tag, at viewport position (x, y). */
+  onRefMenu: (section: RefSection, ref: BranchRef, x: number, y: number) => void;
+  /** Double-click: check the ref out. */
+  onCheckout: (section: RefSection, ref: BranchRef) => void;
   busy: boolean;
 }
 
@@ -38,7 +43,8 @@ function buildTree(items: BranchRef[]): TreeNode[] {
   return root.children;
 }
 
-export function Sidebar({ refs, options, onOptions, onJump, onStash, busy }: Props) {
+export function Sidebar(props: Props) {
+  const { refs, options, onOptions, onJump, onStash, onRefMenu, onCheckout, busy } = props;
   const [filter, setFilter] = useState("");
   const [closed, setClosed] = useState(() => new Set<string>());
   const f = filter.toLowerCase();
@@ -55,9 +61,14 @@ export function Sidebar({ refs, options, onOptions, onJump, onStash, busy }: Pro
   const toggleIn = (list: string[], name: string) =>
     list.includes(name) ? list.filter((n) => n !== name) : [...list, name];
 
-  const renderTree = (nodes: TreeNode[], section: string, depth: number) =>
+  const renderTree = (
+    nodes: TreeNode[],
+    section: RefSection,
+    depth: number,
+    key0: string = section,
+  ) =>
     nodes.map((node) => {
-      const key = `${section}:${node.path}`;
+      const key = `${key0}:${node.path}`;
       if (!node.item) {
         const open = f !== "" || !closed.has(key);
         return (
@@ -70,7 +81,7 @@ export function Sidebar({ refs, options, onOptions, onJump, onStash, busy }: Pro
               <span className="chevron">{open ? "▾" : "▸"}</span>
               {node.name}
             </button>
-            {open && renderTree(node.children, section, depth + 1)}
+            {open && renderTree(node.children, section, depth + 1, key0)}
           </div>
         );
       }
@@ -84,12 +95,23 @@ export function Sidebar({ refs, options, onOptions, onJump, onStash, busy }: Pro
           className={`tree-item${hidden ? " hidden-ref" : ""}${solo ? " solo-ref" : ""}${head ? " head" : ""}`}
           style={{ paddingLeft: 20 + depth * 12 }}
           onClick={() => onJump(r.target)}
-          title={r.fullName}
+          onDoubleClick={() => !head && !busy && onCheckout(section, r)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            onRefMenu(section, r, e.clientX, e.clientY);
+          }}
+          title={
+            r.upstream
+              ? `${r.fullName}
+Tracking ${r.upstream.name}${r.upstream.gone ? " (gone)" : ""}`
+              : r.fullName
+          }
         >
           <span className="tree-name">
             {head && <span className="head-mark">✓ </span>}
             {node.name}
           </span>
+          {r.upstream && <Tracking upstream={r.upstream} />}
           <span className="tree-actions">
             <button
               title={hidden ? "Show in graph" : "Hide from graph"}
@@ -162,7 +184,7 @@ export function Sidebar({ refs, options, onOptions, onJump, onStash, busy }: Pro
           [...remotesByName].map(([remote, items]) => (
             <div key={remote}>
               <div className="tree-folder static">☁ {remote}</div>
-              {renderTree(buildTree(items), `remote/${remote}`, 1)}
+              {renderTree(buildTree(items), "remote", 1, `remote/${remote}`)}
             </div>
           )),
         )}
@@ -170,7 +192,7 @@ export function Sidebar({ refs, options, onOptions, onJump, onStash, busy }: Pro
           "tags",
           "Tags",
           refs.tags.length,
-          renderTree(buildTree(refs.tags.filter(match)), "tags", 0),
+          renderTree(buildTree(refs.tags.filter(match)), "tag", 0),
         )}
         {section(
           "stashes",
@@ -202,5 +224,19 @@ export function Sidebar({ refs, options, onOptions, onJump, onStash, busy }: Pro
         )}
       </div>
     </aside>
+  );
+}
+
+function Tracking({ upstream }: { upstream: NonNullable<BranchRef["upstream"]> }) {
+  if (upstream.gone) return <span className="tracking muted">gone</span>;
+  if (upstream.ahead === 0 && upstream.behind === 0) return null;
+  return (
+    <span
+      className="tracking"
+      title={`${upstream.ahead} ahead, ${upstream.behind} behind ${upstream.name}`}
+    >
+      {upstream.ahead > 0 && `↑${upstream.ahead}`}
+      {upstream.behind > 0 && `↓${upstream.behind}`}
+    </span>
   );
 }

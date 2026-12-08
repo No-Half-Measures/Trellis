@@ -8,10 +8,11 @@ use std::sync::{Arc, Mutex};
 
 use error::IpcError;
 use git_core::{
-    Blame, BlobContent, CommitDetails, CommitOptions, CommitResult, DiffSide, FileDiff,
-    FileHistoryEntry, Git, GraphOptions, GraphRow, GraphSummary, HunkSelection, LineAction,
-    Progress, RefList, RepoSummary, RepoWatcher, Session, StashAction, StashOptions, StatusFile,
-    WorkingDiff, WorkingStatus,
+    Blame, BlobContent, CheckoutTarget, CommitDetails, CommitOptions, CommitResult, DiffSide,
+    FileDiff, FileHistoryEntry, Git, GraphOptions, GraphRow, GraphSummary, HunkSelection,
+    LineAction, MergeMode, OpControl, OpOutcome, OpState, Progress, RefList, RepoSummary,
+    RepoWatcher, ResetMode, Session, StashAction, StashOptions, StatusFile, WorkingDiff,
+    WorkingStatus,
 };
 use serde::Serialize;
 use settings::{RecentRepo, Settings};
@@ -265,6 +266,35 @@ session_command!(
     |s| s.stash_action(index, &oid, action)
 );
 
+session_command!(checkout(target: CheckoutTarget) -> (), |s| s
+    .checkout(&target));
+session_command!(
+    create_branch(name: String, start: String, checkout: bool) -> (),
+    |s| s.create_branch(&name, &start, checkout)
+);
+session_command!(rename_branch(old: String, new_name: String) -> (), |s| s
+    .rename_branch(&old, &new_name));
+session_command!(delete_branch(name: String, force: bool) -> (), |s| s
+    .delete_branch(&name, force));
+session_command!(
+    set_upstream(name: String, upstream: Option<String>) -> (),
+    |s| s.set_upstream(&name, upstream.as_deref())
+);
+session_command!(
+    create_tag(name: String, target: String, message: Option<String>) -> (),
+    |s| s.create_tag(&name, &target, message.as_deref())
+);
+session_command!(delete_tag(name: String) -> (), |s| s.delete_tag(&name));
+session_command!(op_state() -> Option<OpState>, |s| Ok::<_, git_core::Error>(s.op_state()));
+session_command!(merge(rev: String, mode: MergeMode) -> OpOutcome, |s| s
+    .merge(&rev, mode));
+session_command!(pick(oid: String, revert: bool) -> OpOutcome, |s| s
+    .pick(&oid, revert));
+session_command!(reset(oid: String, mode: ResetMode) -> (), |s| s
+    .reset(&oid, mode));
+session_command!(op_control(action: OpControl) -> OpOutcome, |s| s
+    .op_control(action));
+
 fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
         .events(collect_events![RepoChanged])
@@ -298,6 +328,18 @@ fn specta_builder() -> Builder<tauri::Wry> {
             head_message,
             stash_push,
             stash_action,
+            checkout,
+            create_branch,
+            rename_branch,
+            delete_branch,
+            set_upstream,
+            create_tag,
+            delete_tag,
+            op_state,
+            merge,
+            pick,
+            reset,
+            op_control,
         ])
 }
 

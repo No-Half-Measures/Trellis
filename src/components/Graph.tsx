@@ -43,11 +43,13 @@ interface Props {
   wip: { changes: number } | null;
   wipSelected: boolean;
   onSelectWip: () => void;
+  /** Right-click on a commit row, at viewport position (x, y). */
+  onRowMenu: (row: GraphRow, x: number, y: number) => void;
 }
 
 export function Graph(props: Props) {
   const { sessionId, summary, selectedRow, onSelect, highlight, scrollTo } = props;
-  const { wip, wipSelected, onSelectWip } = props;
+  const { wip, wipSelected, onSelectWip, onRowMenu } = props;
   const scrollRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const requested = useRef(new Set<number>());
@@ -311,6 +313,12 @@ export function Graph(props: Props) {
                   gridTemplateColumns: columns(graphW),
                 }}
                 onClick={() => row && onSelect(row)}
+                onContextMenu={(e) => {
+                  if (!row) return;
+                  e.preventDefault();
+                  onSelect(row);
+                  onRowMenu(row, e.clientX, e.clientY);
+                }}
               >
                 {row ? <RowCells row={row} /> : <span className="loading-row">…</span>}
               </div>

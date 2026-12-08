@@ -32,3 +32,5 @@ export type Run = <T>(
   fn: () => Promise<T>,
   opts?: RunOptions<T>,
 ) => Promise<T | undefined>;
+export type OpState = B.OpState_Serialize;
+export type { MergeMode, OpControl, OpOutcome, ResetMode } from "../bindings";

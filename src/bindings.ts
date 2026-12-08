@@ -36,6 +36,18 @@ export const commands = {
 	headMessage: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("head_message", { sessionId }, options),
 	stashPush: (sessionId: number, options: StashOptions_Deserialize, _options?: InvokeOptions) => __TAURI_INVOKE<null>("stash_push", { sessionId, options }, _options),
 	stashAction: (sessionId: number, index: number, oid: string, action: StashAction, options?: InvokeOptions) => __TAURI_INVOKE<null>("stash_action", { sessionId, index, oid, action }, options),
+	checkout: (sessionId: number, target: CheckoutTarget, options?: InvokeOptions) => __TAURI_INVOKE<null>("checkout", { sessionId, target }, options),
+	createBranch: (sessionId: number, name: string, start: string, checkout: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("create_branch", { sessionId, name, start, checkout }, options),
+	renameBranch: (sessionId: number, old: string, newName: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("rename_branch", { sessionId, old, newName }, options),
+	deleteBranch: (sessionId: number, name: string, force: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_branch", { sessionId, name, force }, options),
+	setUpstream: (sessionId: number, name: string, upstream: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_upstream", { sessionId, name, upstream }, options),
+	createTag: (sessionId: number, name: string, target: string, message: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("create_tag", { sessionId, name, target, message }, options),
+	deleteTag: (sessionId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_tag", { sessionId, name }, options),
+	opState: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<OpState_Serialize | null>("op_state", { sessionId }, options),
+	merge: (sessionId: number, rev: string, mode: MergeMode, options?: InvokeOptions) => __TAURI_INVOKE<OpOutcome>("merge", { sessionId, rev, mode }, options),
+	pick: (sessionId: number, oid: string, revert: boolean, options?: InvokeOptions) => __TAURI_INVOKE<OpOutcome>("pick", { sessionId, oid, revert }, options),
+	reset: (sessionId: number, oid: string, mode: ResetMode, options?: InvokeOptions) => __TAURI_INVOKE<null>("reset", { sessionId, oid, mode }, options),
+	opControl: (sessionId: number, action: OpControl, options?: InvokeOptions) => __TAURI_INVOKE<OpOutcome>("op_control", { sessionId, action }, options),
 };
 
 /** Events */
@@ -66,16 +78,44 @@ export type BlobContent =
 /**  The file does not exist on this side. */
 { kind: "missing" } | { kind: "text"; text: string } | { kind: "image"; dataUrl: string; size: number } | { kind: "binary"; size: number } | { kind: "tooLarge"; size: number };
 
-export type BranchRef = {
+export type BranchRef = BranchRef_Serialize | BranchRef_Deserialize;
+
+export type BranchRef_Deserialize = {
 	/**  Short name, e.g. `main`, `origin/main` or `v1.0`. */
 	name: string,
 	/**  Full name, e.g. `refs/heads/main`. */
 	fullName: string,
 	/**  The commit this ref points to (tags are peeled). */
 	target: string,
+	/**  The tracked branch, for local branches that have one. */
+	upstream?: Upstream | null,
+};
+
+export type BranchRef_Serialize = {
+	/**  Short name, e.g. `main`, `origin/main` or `v1.0`. */
+	name: string,
+	/**  Full name, e.g. `refs/heads/main`. */
+	fullName: string,
+	/**  The commit this ref points to (tags are peeled). */
+	target: string,
+	/**  The tracked branch, for local branches that have one. */
+	upstream: Upstream | null,
 };
 
 export type ChangeStatus = "added" | "modified" | "deleted" | "renamed" | "copied";
+
+/**  What to check out. */
+export type CheckoutTarget = 
+/**  A local branch, by short name. */
+{ kind: "local"; name: string } | 
+/**
+ *  A remote-tracking branch such as `origin/feature`. Switches to the
+ *  local branch of the same name, creating it to track the remote if it
+ *  does not exist.
+ */
+{ kind: "remote"; name: string } | 
+/**  Any commit, leaving HEAD detached. */
+{ kind: "detached"; oid: string };
 
 export type CommitDetails = CommitDetails_Serialize | CommitDetails_Deserialize;
 
@@ -344,6 +384,44 @@ export type LineAction =
 
 export type LineKind = "context" | "added" | "removed";
 
+export type MergeMode = 
+/**  Fast-forward when possible, otherwise create a merge commit. */
+"default" | 
+/**  Always create a merge commit. */
+"noFastForward" | 
+/**  Fail unless a fast-forward is possible. */
+"fastForwardOnly" | 
+/**  Stage the combined changes without committing. */
+"squash";
+
+export type OpControl = "continue" | "skip" | "abort";
+
+export type OpKind = "merge" | "rebase" | "cherryPick" | "revert" | "bisect";
+
+/**  How an operation that may stop on conflicts ended. */
+export type OpOutcome = {
+	/**  It stopped on conflicts and is now in progress (see [`OpState`]). */
+	conflicts: boolean,
+	output: string,
+};
+
+/**  An operation in progress, which the UI shows as a banner. */
+export type OpState = OpState_Serialize | OpState_Deserialize;
+
+/**  An operation in progress, which the UI shows as a banner. */
+export type OpState_Deserialize = {
+	kind: OpKind,
+	/**  Current step and total, for rebases. */
+	step?: [number, number] | null,
+};
+
+/**  An operation in progress, which the UI shows as a banner. */
+export type OpState_Serialize = {
+	kind: OpKind,
+	/**  Current step and total, for rebases. */
+	step: [number, number] | null,
+};
+
 export type OpenedRepo = OpenedRepo_Serialize | OpenedRepo_Deserialize;
 
 export type OpenedRepo_Deserialize = {
@@ -396,9 +474,9 @@ export type RefList_Deserialize = {
 	headBranch?: string | null,
 	/**  HEAD commit; `None` on an unborn branch. */
 	headOid?: string | null,
-	local: BranchRef[],
-	remote: BranchRef[],
-	tags: BranchRef[],
+	local: BranchRef_Deserialize[],
+	remote: BranchRef_Deserialize[],
+	tags: BranchRef_Deserialize[],
 	stashes: StashRef[],
 };
 
@@ -407,9 +485,9 @@ export type RefList_Serialize = {
 	headBranch: string | null,
 	/**  HEAD commit; `None` on an unborn branch. */
 	headOid: string | null,
-	local: BranchRef[],
-	remote: BranchRef[],
-	tags: BranchRef[],
+	local: BranchRef_Serialize[],
+	remote: BranchRef_Serialize[],
+	tags: BranchRef_Serialize[],
 	stashes: StashRef[],
 };
 
@@ -439,6 +517,14 @@ export type RepoSummary_Serialize = {
 	workdir: string | null,
 	head: HeadInfo_Serialize,
 };
+
+export type ResetMode = 
+/**  Move the branch only; changes stay staged. */
+"soft" | 
+/**  Move the branch and reset the index; changes stay in the working tree. */
+"mixed" | 
+/**  Move the branch and discard all changes. */
+"hard";
 
 export type Signature = {
 	name: string,
@@ -487,6 +573,15 @@ export type StatusFile_Serialize = {
 	/**  Source path of a rename or copy. */
 	oldPath: string | null,
 	status: FileStatus,
+};
+
+export type Upstream = {
+	/**  Short name, e.g. `origin/main`. */
+	name: string,
+	ahead: number,
+	behind: number,
+	/**  The upstream branch no longer exists. */
+	gone: boolean,
 };
 
 export type WorkingDiff = WorkingDiff_Serialize | WorkingDiff_Deserialize;

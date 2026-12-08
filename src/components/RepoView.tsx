@@ -1,11 +1,15 @@
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState } from "react";
 import { commands, events, type IpcError_Serialize } from "../bindings";
-import { errorMessage } from "../lib/format";
+import { errorMessage, shortOid } from "../lib/format";
+import { checkout, commitMenu, refMenu, remoteName, type ActionContext } from "../lib/repoActions";
 import type {
   GraphOptions,
   GraphRow,
   GraphSummary,
+  OpControl,
+  OpOutcome,
+  OpState,
   OpenedRepo,
   RefList,
   Run,
@@ -16,8 +20,11 @@ import type {
 } from "../lib/types";
 import { useAsync } from "../lib/useAsync";
 import { CommitPanel } from "./CommitPanel";
+import { ContextMenu, type MenuState } from "./ContextMenu";
 import { FileView, OpenFile } from "./FileView";
 import { Graph } from "./Graph";
+import { OP_NAMES, OpBanner } from "./OpBanner";
+import { RepoDialog, type DialogSpec } from "./RepoDialog";
 import { Sidebar } from "./Sidebar";
 import { Toasts, useToasts } from "./Toasts";
 import { WorkingDiffView } from "./WorkingDiffView";
@@ -55,6 +62,8 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
   const [workTick, setWorkTick] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const { toasts, push, dismiss } = useToasts();
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const [dialog, setDialog] = useState<DialogSpec | null>(null);
 
   const graphKey = `${id}:${reload}:${JSON.stringify(options)}`;
   const graph = useAsync<GraphSummary>(graphKey, () => commands.loadGraph(id, options));
@@ -62,6 +71,11 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
   const status = useAsync<WorkingStatus>(
     `${id}:${workTick}`,
     () => commands.status(id),
+    String(id),
+  );
+  const op = useAsync<OpState | null>(
+    `${id}:${reload}:${workTick}`,
+    () => commands.opState(id),
     String(id),
   );
   const changes = status.data
@@ -120,6 +134,42 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
     await run(label, () => commands.stashAction(id, stash.index, stash.oid, action), {
       refs: true,
     });
+  };
+
+  const onOutcome = (what: string, outcome: OpOutcome) => {
+    if (outcome.conflicts) {
+      push({
+        kind: "info",
+        text: `${what} stopped on conflicts. Resolve and stage them, then continue.`,
+      });
+      selectWip();
+    } else {
+      push({ kind: "info", text: `${what} done`, detail: outcome.output || null });
+    }
+  };
+
+  const actions: ActionContext = {
+    sessionId: id,
+    refs: refs.data,
+    run,
+    openDialog: setDialog,
+    onOutcome,
+  };
+
+  const controlOp = async (action: OpControl) => {
+    if (
+      action === "abort" &&
+      !(await confirm("Abort and return to the state before the operation started?", {
+        title: "Abort",
+        kind: "warning",
+        okLabel: "Abort",
+      }))
+    )
+      return;
+    const label = { continue: "Continuing", skip: "Skipping", abort: "Aborting" }[action];
+    const outcome = await run(label, () => commands.opControl(id, action), { refs: true });
+    if (outcome && action !== "abort")
+      onOutcome(op.data ? OP_NAMES[op.data.kind] : "Operation", outcome);
   };
 
   const selectWip = () => {
@@ -242,6 +292,20 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
         >
           ⟳ Refresh
         </button>
+        <button
+          disabled={busy !== null || !refs.data?.headOid}
+          title="Create a branch at HEAD"
+          onClick={() =>
+            refs.data?.headOid &&
+            setDialog({
+              kind: "createBranch",
+              start: refs.data.headOid,
+              label: `HEAD (${refs.data.headBranch ?? shortOid(refs.data.headOid)})`,
+            })
+          }
+        >
+          Branch
+        </button>
         <span className="toolbar-group">
           <button
             disabled={busy !== null || changes === 0}
@@ -328,6 +392,20 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
           onOptions={setOptions}
           onJump={(oid) => void jumpToOid(oid)}
           onStash={(s, action) => void stashAction(s, action)}
+          onRefMenu={(section, ref, x, y) =>
+            setMenu({ x, y, items: refMenu(actions, section, ref) })
+          }
+          onCheckout={(section, ref) =>
+            void checkout(
+              actions,
+              section === "local"
+                ? { kind: "local", name: ref.name }
+                : section === "remote"
+                  ? { kind: "remote", name: remoteName(ref.fullName) }
+                  : { kind: "detached", oid: ref.target },
+              section === "remote" ? remoteName(ref.fullName) : ref.name,
+            )
+          }
           busy={busy !== null}
         />
       ) : (
@@ -335,6 +413,15 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
       )}
 
       <main className="center">
+        {op.data && (
+          <OpBanner
+            state={op.data}
+            conflicts={status.data?.conflicted.length ?? 0}
+            busy={busy !== null}
+            onControl={(a) => void controlOp(a)}
+            onShowChanges={selectWip}
+          />
+        )}
         {message && (
           <div className="banner" role="status">
             {message}
@@ -388,6 +475,7 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
               wip={changes > 0 ? { changes } : null}
               wipSelected={wip}
               onSelectWip={selectWip}
+              onRowMenu={(row, x, y) => setMenu({ x, y, items: commitMenu(actions, row) })}
             />
           )}
         </div>
@@ -429,6 +517,16 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
       </aside>
       {busy && <div className="busy">{busy}…</div>}
       <Toasts toasts={toasts} onDismiss={dismiss} />
+      {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
+      {dialog && (
+        <RepoDialog
+          sessionId={id}
+          spec={dialog}
+          run={run}
+          onOutcome={onOutcome}
+          onClose={() => setDialog(null)}
+        />
+      )}
     </div>
   );
 }

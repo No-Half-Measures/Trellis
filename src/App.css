@@ -397,6 +397,11 @@ pre.error {
   text-transform: uppercase;
 }
 
+.drop-hover {
+  outline: 2px dashed var(--accent);
+  outline-offset: -2px;
+}
+
 .side-title-row {
   display: flex;
   align-items: center;

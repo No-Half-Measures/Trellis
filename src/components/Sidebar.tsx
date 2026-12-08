@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { splitRemoteRef, type RefSection } from "../lib/repoActions";
+import { dropHandlers, startDrag, type DragItem, type DropTarget } from "../lib/dnd";
+import { remoteName, splitRemoteRef, type RefSection } from "../lib/repoActions";
 import type { BranchRef, GraphOptions, RefList, Remote, StashAction, StashRef } from "../lib/types";
 
 interface Props {
@@ -16,6 +17,8 @@ interface Props {
   onCheckout: (section: RefSection, ref: BranchRef) => void;
   onRemoteMenu: (remote: Remote, x: number, y: number) => void;
   onAddRemote: () => void;
+  /** A branch or commit was dropped on a local branch or a remote. */
+  onDrop: (item: DragItem, target: DropTarget, x: number, y: number) => void;
   busy: boolean;
 }
 
@@ -92,9 +95,28 @@ export function Sidebar(props: Props) {
       const hidden = options.hiddenRefs.includes(r.fullName);
       const solo = options.soloRefs.includes(r.fullName);
       const head = section === "local" && r.name === refs.headBranch;
+      const drag =
+        section === "tag"
+          ? {}
+          : {
+              draggable: true,
+              onDragStart: (e: React.DragEvent) =>
+                startDrag(e, {
+                  kind: "branch",
+                  name: section === "remote" ? remoteName(r.fullName) : r.name,
+                  fullName: r.fullName,
+                  remote: section === "remote",
+                }),
+            };
+      const drop =
+        section === "local"
+          ? dropHandlers((item, x, y) => props.onDrop(item, { kind: "branch", name: r.name }, x, y))
+          : {};
       return (
         <div
           key={key}
+          {...drag}
+          {...drop}
           className={`tree-item${hidden ? " hidden-ref" : ""}${solo ? " solo-ref" : ""}${head ? " head" : ""}`}
           style={{ paddingLeft: 20 + depth * 12 }}
           onClick={() => onJump(r.target)}
@@ -197,6 +219,9 @@ Tracking ${r.upstream.name}${r.upstream.gone ? " (gone)" : ""}`
                 <div
                   className="tree-folder static"
                   title={remote?.fetchUrl ?? undefined}
+                  {...dropHandlers((item, x, y) =>
+                    props.onDrop(item, { kind: "remote", name }, x, y),
+                  )}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     if (remote) props.onRemoteMenu(remote, e.clientX, e.clientY);

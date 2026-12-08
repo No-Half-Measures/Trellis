@@ -10,7 +10,7 @@ export type DialogSpec =
   | { kind: "reset"; oid: string; label: string; branch: string | null }
   | { kind: "merge"; rev: string; label: string; into: string }
   | { kind: "upstream"; name: string; current: string | null; remotes: string[] }
-  | { kind: "push"; branch: string }
+  | { kind: "push"; branch: string; remote?: string }
   | { kind: "addRemote" }
   | { kind: "editRemote"; remote: Remote }
   | { kind: "renameRemote"; name: string };
@@ -40,7 +40,9 @@ export function RepoDialog({ ctx, spec, onClose }: Props) {
   const [name, setName] = useState(() => initialName(spec));
   const [url, setUrl] = useState(spec.kind === "editRemote" ? (spec.remote.fetchUrl ?? "") : "");
   const [remote, setRemote] = useState(
-    () => (ctx.remotes.find((r) => r.name === "origin") ?? ctx.remotes[0])?.name ?? "",
+    () =>
+      (spec.kind === "push" && spec.remote) ||
+      ((ctx.remotes.find((r) => r.name === "origin") ?? ctx.remotes[0])?.name ?? ""),
   );
   const [setUpstream, setSetUpstream] = useState(() => {
     const branch = spec.kind === "push" && ctx.refs?.local.find((b) => b.name === spec.branch);

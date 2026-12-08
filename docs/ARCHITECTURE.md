@@ -300,6 +300,11 @@ picks up any Git changes made in the terminal.
   open and idle; those failures are silent.
 - A rejected push offers a force push, which always uses
   `--force-with-lease --force-if-includes`.
+- Drag and drop uses HTML5 drag events with an app-specific MIME type
+  (branches and commits from the sidebar and graph, dropped on local
+  branches or remotes). A drop opens a menu of the actions that fit, such as
+  merge, cherry-pick or push. Tauri's file-drop handler is turned off
+  (`dragDropEnabled: false`) because on Windows it swallows HTML5 drags.
 
 ## Security
 

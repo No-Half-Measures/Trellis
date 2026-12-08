@@ -3,10 +3,12 @@ import { confirm } from "@tauri-apps/plugin-dialog";
 import { KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState } from "react";
 import { commands, events, type IpcError_Serialize } from "../bindings";
 import { errorMessage, savePref, shortOid } from "../lib/format";
+import type { DragItem, DropTarget } from "../lib/dnd";
 import { nextOpId } from "../lib/network";
 import {
   checkout,
   commitMenu,
+  dropMenu,
   fetchRemote,
   pull,
   PULL_MODE_KEY,
@@ -222,6 +224,11 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
     remotes: remotes.data ?? [],
     openDialog: setDialog,
     onOutcome,
+  };
+
+  const onDrop = (item: DragItem, target: DropTarget, x: number, y: number) => {
+    const items = dropMenu(actions, item, target);
+    if (items.length > 0 && busy === null) setMenu({ x, y, items });
   };
 
   const controlOp = async (action: OpControl) => {
@@ -518,6 +525,7 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
           }
           onRemoteMenu={(remote, x, y) => setMenu({ x, y, items: remoteMenu(actions, remote) })}
           onAddRemote={() => setDialog({ kind: "addRemote" })}
+          onDrop={onDrop}
           onCheckout={(section, ref) =>
             void checkout(
               actions,
@@ -599,6 +607,7 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
               wipSelected={wip}
               onSelectWip={selectWip}
               onRowMenu={(row, x, y) => setMenu({ x, y, items: commitMenu(actions, row) })}
+              onDrop={onDrop}
             />
           )}
         </div>

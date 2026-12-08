@@ -2,6 +2,7 @@ import { confirm } from "@tauri-apps/plugin-dialog";
 import { commands, type CheckoutTarget } from "../bindings";
 import type { MenuItem } from "../components/ContextMenu";
 import type { DialogSpec } from "../components/RepoDialog";
+import type { DragItem, DropTarget } from "./dnd";
 import { errorMessage, loadPref, shortOid } from "./format";
 import { isPushRejected } from "./network";
 import type {
@@ -393,4 +394,61 @@ export function refMenu(ctx: ActionContext, section: RefSection, ref: BranchRef)
       onSelect: () => void pushRef(ctx, r.name, ref.fullName, true),
     })),
   ];
+}
+
+/** Checks out `branch` unless it is already HEAD; returns whether HEAD is now `branch`. */
+async function onBranch(ctx: ActionContext, branch: string) {
+  if (ctx.refs?.headBranch === branch) return true;
+  return (await checkout(ctx, { kind: "local", name: branch }, branch)) !== undefined;
+}
+
+/** Actions offered when `item` is dropped on `target`; empty if none apply. */
+export function dropMenu(ctx: ActionContext, item: DragItem, target: DropTarget): MenuItem[] {
+  const head = ctx.refs?.headBranch ?? null;
+
+  if (target.kind === "remote") {
+    if (item.kind !== "branch" || item.remote) return [];
+    return [
+      {
+        label: `Push ${item.name} to ${target.name}…`,
+        onSelect: () => ctx.openDialog({ kind: "push", branch: item.name, remote: target.name }),
+      },
+    ];
+  }
+
+  const into = target.name;
+  const isHead = into === head;
+  if (item.kind === "branch") {
+    if (!item.remote && item.name === into) return [];
+    const merge = () =>
+      ctx.openDialog({ kind: "merge", rev: item.fullName, label: item.name, into });
+    return [
+      {
+        label: isHead
+          ? `Merge ${item.name} into ${into}…`
+          : `Check out ${into} and merge ${item.name}…`,
+        onSelect: async () => {
+          if (await onBranch(ctx, into)) merge();
+        },
+      },
+    ];
+  }
+
+  const label = `${shortOid(item.oid)} ${item.summary}`;
+  const items: MenuItem[] = [
+    {
+      label: isHead
+        ? `Cherry-pick ${shortOid(item.oid)} into ${into}`
+        : `Check out ${into} and cherry-pick ${shortOid(item.oid)}`,
+      onSelect: async () => {
+        if (await onBranch(ctx, into)) await pick(ctx, item.oid, false);
+      },
+    },
+  ];
+  if (isHead)
+    items.push({
+      label: `Reset ${into} to ${shortOid(item.oid)}…`,
+      onSelect: () => ctx.openDialog({ kind: "reset", oid: item.oid, label, branch: into }),
+    });
+  return items;
 }

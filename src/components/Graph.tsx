@@ -2,6 +2,8 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { KeyboardEvent, PointerEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { commands } from "../bindings";
 import { initials, laneColor, personColor, relativeTime, shortOid } from "../lib/format";
+import { dropHandlers, startDrag, type DragItem, type DropTarget } from "../lib/dnd";
+import { remoteName } from "../lib/repoActions";
 import type { GraphRow, GraphSummary, RefLabel } from "../lib/types";
 
 const ROW_H = 28;
@@ -45,11 +47,13 @@ interface Props {
   onSelectWip: () => void;
   /** Right-click on a commit row, at viewport position (x, y). */
   onRowMenu: (row: GraphRow, x: number, y: number) => void;
+  /** A branch or commit was dropped on a row's local branch. */
+  onDrop: (item: DragItem, target: DropTarget, x: number, y: number) => void;
 }
 
 export function Graph(props: Props) {
   const { sessionId, summary, selectedRow, onSelect, highlight, scrollTo } = props;
-  const { wip, wipSelected, onSelectWip, onRowMenu } = props;
+  const { wip, wipSelected, onSelectWip, onRowMenu, onDrop } = props;
   const scrollRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const requested = useRef(new Set<number>());
@@ -304,9 +308,20 @@ export function Graph(props: Props) {
             const index = item.index - off;
             const row = rowAt(index);
             const dim = highlight !== null && !highlight.has(index);
+            const local = row?.refs.filter((r) => r.kind === "local") ?? [];
+            const target = local.find((r) => r.isHead) ?? local[0];
             return (
               <div
                 key={item.index}
+                draggable={row !== undefined}
+                onDragStart={(e) =>
+                  row && startDrag(e, { kind: "commit", oid: row.oid, summary: row.summary })
+                }
+                {...(target
+                  ? dropHandlers((drag, x, y) =>
+                      onDrop(drag, { kind: "branch", name: target.name }, x, y),
+                    )
+                  : {})}
                 className={`graph-row${index === selectedRow ? " selected" : ""}${dim ? " dim" : ""}`}
                 style={{
                   transform: `translateY(${item.start}px)`,
@@ -376,6 +391,15 @@ function RefBadges({ refs, color }: { refs: RefLabel[]; color: string }) {
     <span className="ref-badges" title={sorted.map((r) => r.name).join("\n")}>
       <span
         className={`ref-badge${main.isHead ? " head" : ""}`}
+        draggable={main.kind === "local" || main.kind === "remote"}
+        onDragStart={(e) =>
+          startDrag(e, {
+            kind: "branch",
+            name: main.kind === "remote" ? remoteName(main.fullName) : main.name,
+            fullName: main.fullName,
+            remote: main.kind === "remote",
+          })
+        }
         style={{ borderColor: color, background: `color-mix(in srgb, ${color} 18%, transparent)` }}
       >
         <span className="ref-icon">{REF_ICONS[main.kind]}</span>

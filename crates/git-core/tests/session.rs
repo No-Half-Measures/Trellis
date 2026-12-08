@@ -18,6 +18,7 @@ impl Fixture {
             ("user.email", "ann@example.invalid"),
             ("commit.gpgsign", "false"),
             ("tag.gpgsign", "false"),
+            ("core.autocrlf", "false"),
         ] {
             f.run(&["config", k, v]);
         }
@@ -284,4 +285,323 @@ fn init_and_clone() {
         |_| {},
     );
     assert!(err.is_err());
+}
+
+mod working_tree {
+    use super::Fixture;
+    use git_core::{
+        CommitOptions, DiffSide, Error, FileStatus, HunkSelection, LineAction, LineKind,
+        StashAction, StashOptions,
+    };
+
+    fn lines(f: &Fixture, file: &str) -> String {
+        std::fs::read_to_string(f.path().join(file)).unwrap()
+    }
+
+    /// Indices of the changed lines in hunk 0 whose text contains `needle`.
+    fn pick(diff: &git_core::WorkingDiff, needle: &str) -> Vec<HunkSelection> {
+        let picked = diff.hunks[0]
+            .lines
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.kind != LineKind::Context && l.text.contains(needle))
+            .map(|(i, _)| i as u32)
+            .collect();
+        vec![HunkSelection {
+            hunk: 0,
+            lines: Some(picked),
+        }]
+    }
+
+    #[test]
+    fn status_lists_staged_unstaged_and_untracked() {
+        let f = Fixture::new();
+        f.commit("a.txt", "one\n", "c1");
+        f.write("a.txt", "two\n");
+        f.write("new.txt", "n\n");
+        f.write("staged.txt", "s\n");
+        f.run(&["add", "staged.txt"]);
+        let s = f.session();
+        let st = s.status().unwrap();
+        assert_eq!(st.branch.as_deref(), Some("main"));
+        assert_eq!(st.staged.len(), 1);
+        assert_eq!(st.staged[0].status, FileStatus::Added);
+        let unstaged: Vec<_> = st.unstaged.iter().map(|f| (&*f.path, f.status)).collect();
+        assert!(unstaged.contains(&("a.txt", FileStatus::Modified)));
+        assert!(unstaged.contains(&("new.txt", FileStatus::Untracked)));
+    }
+
+    #[test]
+    fn stage_and_unstage_selected_lines() {
+        let f = Fixture::new();
+        f.commit("a.txt", "a\nb\nc\n", "c1");
+        f.write("a.txt", "a\nB1\nc\nadded\n");
+        let s = f.session();
+
+        let diff = s.working_diff(DiffSide::Unstaged, "a.txt", None).unwrap();
+        assert_eq!(diff.hunks.len(), 1);
+        s.apply_lines(
+            "a.txt",
+            None,
+            LineAction::Stage,
+            &pick(&diff, "added"),
+            &diff.diff_id,
+        )
+        .unwrap();
+        assert_eq!(f.run(&["show", ":a.txt"]), "a\nb\nc\nadded");
+        // The working tree is untouched.
+        assert_eq!(lines(&f, "a.txt"), "a\nB1\nc\nadded\n");
+
+        let staged = s.working_diff(DiffSide::Staged, "a.txt", None).unwrap();
+        s.apply_lines(
+            "a.txt",
+            None,
+            LineAction::Unstage,
+            &pick(&staged, "added"),
+            &staged.diff_id,
+        )
+        .unwrap();
+        assert_eq!(f.run(&["show", ":a.txt"]), "a\nb\nc");
+    }
+
+    #[test]
+    fn stale_diff_is_refused() {
+        let f = Fixture::new();
+        f.commit("a.txt", "a\n", "c1");
+        f.write("a.txt", "b\n");
+        let s = f.session();
+        let diff = s.working_diff(DiffSide::Unstaged, "a.txt", None).unwrap();
+        f.write("a.txt", "c\n");
+        let all = vec![HunkSelection {
+            hunk: 0,
+            lines: None,
+        }];
+        let err = s.apply_lines("a.txt", None, LineAction::Stage, &all, &diff.diff_id);
+        assert!(matches!(err, Err(Error::Stale)));
+    }
+
+    #[test]
+    fn discard_selected_lines() {
+        let f = Fixture::new();
+        f.commit("a.txt", "a\nb\nc\n", "c1");
+        f.write("a.txt", "a\nkeep\nb\nc\ndrop\n");
+        let s = f.session();
+        let diff = s.working_diff(DiffSide::Unstaged, "a.txt", None).unwrap();
+        s.apply_lines(
+            "a.txt",
+            None,
+            LineAction::Discard,
+            &pick(&diff, "drop"),
+            &diff.diff_id,
+        )
+        .unwrap();
+        assert_eq!(lines(&f, "a.txt"), "a\nkeep\nb\nc\n");
+    }
+
+    #[test]
+    fn crlf_files_stage_partially() {
+        let f = Fixture::new();
+        f.commit("w.txt", "a\r\nb\r\n", "c1");
+        f.write("w.txt", "a\r\nx\r\nb\r\ny\r\n");
+        let s = f.session();
+        let diff = s.working_diff(DiffSide::Unstaged, "w.txt", None).unwrap();
+        s.apply_lines(
+            "w.txt",
+            None,
+            LineAction::Stage,
+            &pick(&diff, "y"),
+            &diff.diff_id,
+        )
+        .unwrap();
+        let out = f.git.run(f.path(), ["show", ":w.txt"]).unwrap().stdout;
+        assert_eq!(out, b"a\r\nb\r\ny\r\n");
+    }
+
+    #[test]
+    fn autocrlf_stages_lf_into_index() {
+        let f = Fixture::new();
+        f.run(&["config", "core.autocrlf", "true"]);
+        f.commit("w.txt", "a\r\nb\r\n", "c1");
+        f.write("w.txt", "a\r\nx\r\nb\r\ny\r\n");
+        let s = f.session();
+        let diff = s.working_diff(DiffSide::Unstaged, "w.txt", None).unwrap();
+        s.apply_lines(
+            "w.txt",
+            None,
+            LineAction::Stage,
+            &pick(&diff, "x"),
+            &diff.diff_id,
+        )
+        .unwrap();
+        let out = f.git.run(f.path(), ["show", ":w.txt"]).unwrap().stdout;
+        assert_eq!(out, b"a\nx\nb\n");
+        assert_eq!(lines(&f, "w.txt"), "a\r\nx\r\nb\r\ny\r\n");
+    }
+
+    #[test]
+    fn untracked_file_stages_partially() {
+        let f = Fixture::new();
+        f.commit("a.txt", "a\n", "c1");
+        f.write("new.txt", "one\ntwo\n");
+        let s = f.session();
+        let diff = s.working_diff(DiffSide::Unstaged, "new.txt", None).unwrap();
+        assert!(diff.untracked);
+        s.apply_lines(
+            "new.txt",
+            None,
+            LineAction::Stage,
+            &pick(&diff, "one"),
+            &diff.diff_id,
+        )
+        .unwrap();
+        assert_eq!(f.run(&["show", ":new.txt"]), "one");
+    }
+
+    #[test]
+    fn stage_unstage_discard_files() {
+        let f = Fixture::new();
+        f.commit("a.txt", "a\n", "c1");
+        f.write("a.txt", "b\n");
+        std::fs::create_dir(f.path().join("dir")).unwrap();
+        f.write("dir/u.txt", "u\n");
+        let s = f.session();
+
+        s.stage(&[]).unwrap();
+        assert_eq!(s.status().unwrap().staged.len(), 2);
+        s.unstage(&["a.txt".into()]).unwrap();
+        let st = s.status().unwrap();
+        assert_eq!(st.staged.len(), 1);
+        s.unstage(&[]).unwrap();
+        let st = s.status().unwrap();
+        assert!(st.staged.is_empty());
+
+        s.discard(&st.unstaged).unwrap();
+        assert!(s.status().unwrap().is_clean());
+        assert_eq!(lines(&f, "a.txt"), "a\n");
+        assert!(!f.path().join("dir").exists());
+    }
+
+    #[test]
+    fn unstage_in_unborn_repo() {
+        let f = Fixture::new();
+        f.write("a.txt", "a\n");
+        let s = f.session();
+        s.stage(&[]).unwrap();
+        s.unstage(&[]).unwrap();
+        let st = s.status().unwrap();
+        assert!(st.staged.is_empty());
+        assert_eq!(st.unstaged[0].status, FileStatus::Untracked);
+    }
+
+    #[test]
+    fn commit_and_amend() {
+        let f = Fixture::new();
+        f.write("a.txt", "a\n");
+        let s = f.session();
+        assert_eq!(s.head_message().unwrap(), None);
+        s.stage(&[]).unwrap();
+        let r = s
+            .commit(
+                "First\n\nBody",
+                &CommitOptions {
+                    amend: false,
+                    signoff: true,
+                },
+            )
+            .unwrap();
+        assert_eq!(r.oid, f.run(&["rev-parse", "HEAD"]));
+        let msg = s.head_message().unwrap().unwrap();
+        assert!(msg.starts_with("First\n\nBody"));
+        assert!(msg.contains("Signed-off-by: Ann <ann@example.invalid>"));
+
+        let r2 = s
+            .commit(
+                "Reworded",
+                &CommitOptions {
+                    amend: true,
+                    signoff: false,
+                },
+            )
+            .unwrap();
+        assert_ne!(r.oid, r2.oid);
+        assert_eq!(f.run(&["rev-list", "--count", "HEAD"]), "1");
+        assert!(s.commit("  \n", &CommitOptions::default()).is_err());
+    }
+
+    #[test]
+    fn stash_push_and_actions_check_oid() {
+        let f = Fixture::new();
+        f.commit("a.txt", "a\n", "c1");
+        f.write("a.txt", "b\n");
+        f.write("u.txt", "u\n");
+        let s = f.session();
+        s.stash_push(&StashOptions {
+            message: Some("mine".into()),
+            include_untracked: true,
+            paths: vec![],
+        })
+        .unwrap();
+        assert!(s.status().unwrap().is_clean());
+
+        let stashes = s.refs().unwrap().stashes;
+        assert_eq!(stashes.len(), 1);
+        assert!(stashes[0].message.contains("mine"));
+        let oid = stashes[0].oid.clone();
+        let wrong = "0".repeat(40);
+        assert!(matches!(
+            s.stash_action(0, &wrong, StashAction::Drop),
+            Err(Error::Stale)
+        ));
+        s.stash_action(0, &oid, StashAction::Pop).unwrap();
+        assert_eq!(lines(&f, "a.txt"), "b\n");
+        assert_eq!(lines(&f, "u.txt"), "u\n");
+        assert!(s.refs().unwrap().stashes.is_empty());
+    }
+
+    #[test]
+    fn ignore_appends_pattern() {
+        let f = Fixture::new();
+        f.commit(".gitignore", "x", "c1");
+        f.write("build.log", "l\n");
+        let s = f.session();
+        s.ignore("*.log").unwrap();
+        assert_eq!(lines(&f, ".gitignore"), "x\n*.log\n");
+        let st = s.status().unwrap();
+        assert!(st.unstaged.iter().all(|f| f.path != "build.log"));
+    }
+}
+
+#[test]
+fn watcher_reports_worktree_and_ref_changes() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let f = Fixture::new();
+    f.commit("a.txt", "a\n", "c1");
+    f.write(".gitignore", "*.log\n");
+    let s = f.session();
+    let (tx, rx) = mpsc::channel();
+    let _w = s.watch(move |c| tx.send(c).unwrap()).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+
+    let next = || {
+        rx.recv_timeout(Duration::from_secs(5))
+            .expect("change event")
+    };
+    let drain = || while rx.recv_timeout(Duration::from_millis(600)).is_ok() {};
+    drain();
+
+    f.write("a.txt", "b\n");
+    assert!(next().worktree);
+    drain();
+
+    f.write("ignored.log", "x\n");
+    assert!(rx.recv_timeout(Duration::from_millis(1000)).is_err());
+
+    f.run(&["branch", "other"]);
+    let mut refs = false;
+    while let Ok(c) = rx.recv_timeout(Duration::from_millis(1500)) {
+        refs |= c.refs;
+    }
+    assert!(refs);
 }

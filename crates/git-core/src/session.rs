@@ -1,13 +1,17 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use crate::cli::Git;
 use crate::commit::{self, BlobContent, CommitDetails, FileDiff};
 use crate::error::{Error, Result};
 use crate::history::{CommitGraph, GraphOptions, GraphRow, GraphSummary};
 use crate::log::{self, Blame, FileHistoryEntry};
+use crate::patch::{self, DiffSide, HunkSelection, LineAction, WorkingDiff};
 use crate::refs::{self, RefList};
 use crate::repo::{self, RepoSummary};
+use crate::status::{self, StatusFile, WorkingStatus};
+use crate::watcher::{RepoChange, RepoWatcher};
+use crate::worktree::{self, CommitOptions, CommitResult, StashAction, StashOptions};
 
 /// Maximum search hits returned at once.
 const SEARCH_LIMIT: usize = 5000;
@@ -18,6 +22,8 @@ pub struct Session {
     git: Git,
     dir: PathBuf,
     graph: RwLock<Option<Arc<CommitGraph>>>,
+    /// Held by every mutating operation so they run one at a time.
+    write: Mutex<()>,
 }
 
 impl Session {
@@ -33,6 +39,7 @@ impl Session {
             git,
             dir,
             graph: RwLock::new(None),
+            write: Mutex::new(()),
         };
         Ok((session, summary))
     }
@@ -111,5 +118,77 @@ impl Session {
 
     pub fn blame(&self, oid: &str, path: &str) -> Result<Blame> {
         log::blame(&self.git, &self.dir, oid, path)
+    }
+
+    /// Runs a mutating operation while holding the write lock.
+    fn write<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+        let _guard = self.write.lock().unwrap_or_else(|e| e.into_inner());
+        f()
+    }
+
+    pub fn watch(&self, on_change: impl Fn(RepoChange) + Send + 'static) -> Result<RepoWatcher> {
+        RepoWatcher::start(self.repo.clone(), on_change)
+    }
+
+    pub fn status(&self) -> Result<WorkingStatus> {
+        status::status(&self.git, &self.dir)
+    }
+
+    pub fn working_diff(
+        &self,
+        side: DiffSide,
+        path: &str,
+        old_path: Option<&str>,
+    ) -> Result<WorkingDiff> {
+        patch::working_diff(&self.git, &self.dir, side, path, old_path)
+    }
+
+    pub fn apply_lines(
+        &self,
+        path: &str,
+        old_path: Option<&str>,
+        action: LineAction,
+        selection: &[HunkSelection],
+        diff_id: &str,
+    ) -> Result<()> {
+        self.write(|| {
+            patch::apply_lines(
+                &self.git, &self.dir, path, old_path, action, selection, diff_id,
+            )
+        })
+    }
+
+    /// Stages `paths`, or everything when empty.
+    pub fn stage(&self, paths: &[String]) -> Result<()> {
+        self.write(|| worktree::stage_files(&self.git, &self.dir, paths))
+    }
+
+    /// Unstages `paths`, or everything when empty.
+    pub fn unstage(&self, paths: &[String]) -> Result<()> {
+        self.write(|| worktree::unstage_files(&self.git, &self.dir, paths))
+    }
+
+    pub fn discard(&self, files: &[StatusFile]) -> Result<()> {
+        self.write(|| worktree::discard_files(&self.git, &self.dir, files))
+    }
+
+    pub fn ignore(&self, pattern: &str) -> Result<()> {
+        self.write(|| worktree::ignore(&self.dir, pattern))
+    }
+
+    pub fn commit(&self, message: &str, opts: &CommitOptions) -> Result<CommitResult> {
+        self.write(|| worktree::commit(&self.git, &self.dir, message, opts))
+    }
+
+    pub fn head_message(&self) -> Result<Option<String>> {
+        worktree::head_message(&self.git, &self.dir)
+    }
+
+    pub fn stash_push(&self, opts: &StashOptions) -> Result<()> {
+        self.write(|| worktree::stash_push(&self.git, &self.dir, opts))
+    }
+
+    pub fn stash_action(&self, index: u32, oid: &str, action: StashAction) -> Result<()> {
+        self.write(|| worktree::stash_action(&self.git, &self.dir, index, oid, action))
     }
 }

@@ -16,6 +16,8 @@ pub enum Error {
         status: String,
         stderr: String,
     },
+    #[error("the file or stash changed since it was shown; refresh and try again")]
+    Stale,
     #[error("not a git repository: {}", .0.display())]
     NotARepo(PathBuf),
     #[error(transparent)]

@@ -1,0 +1,30 @@
+# Trellis
+
+An open-source desktop Git client for Windows, with a visual commit graph,
+drag-and-drop branching, interactive rebase, a 3-way merge editor and
+GitHub/GitLab pull requests.
+
+Status: **Phase 0, scaffold.** See [docs/ROADMAP.md](docs/ROADMAP.md).
+
+- [Product design](docs/DESIGN.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Roadmap](docs/ROADMAP.md)
+
+## Development
+
+Requirements: Rust (stable), Node.js 20+, Git for Windows 2.40+, and the
+WebView2 runtime (preinstalled on Windows 11).
+
+```sh
+npm install
+npm run tauri dev      # run the app
+cargo test             # Rust tests (uses the system git for fixtures)
+npm run build          # type-check and build the frontend
+```
+
+Layout: `src/` is the React frontend, `src-tauri/` the Tauri shell, and
+`crates/git-core/` the Git engine.
+
+## License
+
+GPL-3.0-or-later. See [LICENSE](LICENSE).

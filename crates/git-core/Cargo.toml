@@ -1,0 +1,15 @@
+[package]
+name = "git-core"
+description = "Git engine for Trellis: gix reads, git CLI writes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+gix = "0.91"
+serde.workspace = true
+thiserror.workspace = true
+which = "8"
+
+[dev-dependencies]
+tempfile = "3"

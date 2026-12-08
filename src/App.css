@@ -1,0 +1,161 @@
+:root {
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --border: #dde1e6;
+  --text: #1d2228;
+  --muted: #69727d;
+  --accent: #2f7d6d;
+  --danger: #b4232c;
+  font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--bg);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15181c;
+    --panel: #1c2026;
+    --border: #2c323a;
+    --text: #e3e6ea;
+    --muted: #8b949e;
+    --accent: #4fb59f;
+    --danger: #f0717a;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+}
+
+.app {
+  display: grid;
+  grid-template: "toolbar toolbar toolbar" auto "sidebar graph details" 1fr "status status status" auto / 220px 1fr 320px;
+  height: 100vh;
+}
+
+.toolbar {
+  grid-area: toolbar;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.open-form {
+  display: flex;
+  gap: 8px;
+  max-width: 640px;
+}
+
+.open-form input {
+  flex: 1;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: inherit;
+  font: inherit;
+}
+
+.open-form button {
+  padding: 5px 14px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+
+.open-form button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.sidebar,
+.details {
+  padding: 8px 12px;
+  background: var(--panel);
+  overflow: auto;
+}
+
+.sidebar {
+  grid-area: sidebar;
+  border-right: 1px solid var(--border);
+}
+
+.details {
+  grid-area: details;
+  border-left: 1px solid var(--border);
+}
+
+h2 {
+  margin: 4px 0 8px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ref {
+  padding: 3px 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+}
+
+.graph {
+  grid-area: graph;
+  overflow: auto;
+}
+
+.commit-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 28px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.node {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.subject {
+  flex: 1;
+}
+
+.oid,
+.path {
+  color: var(--muted);
+  font-family: "Cascadia Mono", Consolas, monospace;
+  word-break: break-all;
+}
+
+.hint {
+  padding: 24px;
+  color: var(--muted);
+}
+
+.error {
+  margin: 12px;
+  color: var(--danger);
+}
+
+.statusbar {
+  grid-area: status;
+  padding: 3px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 12px;
+}

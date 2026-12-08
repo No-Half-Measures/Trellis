@@ -647,7 +647,9 @@ fn watcher_reports_worktree_and_ref_changes() {
 
 mod branches_and_history {
     use super::Fixture;
-    use git_core::{CheckoutTarget, Error, MergeMode, OpControl, OpKind, ResetMode};
+    use git_core::{
+        CheckoutTarget, Error, MergeChunk, MergeMode, OpControl, OpKind, ResetMode, Resolution,
+    };
 
     fn head(f: &Fixture) -> String {
         f.run(&["rev-parse", "HEAD"])
@@ -1100,6 +1102,173 @@ pick {y} y
             "f2
 f1 resolved"
         );
+    }
+
+    /// main and feat both change `a.txt` (lines 1 and 5 conflict, line 3
+    /// merges cleanly); feat deletes `gone.txt`, which main modifies.
+    /// Returns with a merge of feat into main stopped on conflicts.
+    fn conflicted_merge(f: &Fixture) -> git_core::Session {
+        f.write(
+            "gone.txt", "keep
+",
+        );
+        let c1 = f.commit(
+            "a.txt",
+            "1
+2
+3
+4
+5
+",
+            "c1",
+        );
+        let s = f.session();
+        s.create_branch("feat", &c1, true).unwrap();
+        f.write(
+            "a.txt",
+            "1 feat
+2
+3 feat
+4
+5 feat
+",
+        );
+        std::fs::remove_file(f.path().join("gone.txt")).unwrap();
+        f.run(&["add", "-A"]);
+        f.run(&["commit", "-q", "-m", "f1"]);
+        s.checkout(&CheckoutTarget::Local {
+            name: "main".into(),
+        })
+        .unwrap();
+        f.write(
+            "gone.txt", "changed
+",
+        );
+        f.commit(
+            "a.txt",
+            "1 main
+2
+3
+4
+5 main
+",
+            "m1",
+        );
+        let out = s.merge("refs/heads/feat", MergeMode::Default).unwrap();
+        assert!(out.conflicts, "{}", out.output);
+        s
+    }
+
+    #[test]
+    fn conflict_chunks_and_text_resolution() {
+        let f = Fixture::new();
+        let s = conflicted_merge(&f);
+
+        let c = s.conflict_file("a.txt").unwrap();
+        assert!(c.has_base && c.has_ours && c.has_theirs);
+        let chunks = c.chunks.unwrap();
+        assert_eq!(
+            chunks,
+            [
+                MergeChunk::Conflict {
+                    ours: "1 main
+"
+                    .into(),
+                    base: "1
+"
+                    .into(),
+                    theirs: "1 feat
+"
+                    .into(),
+                },
+                MergeChunk::Common {
+                    text: "2
+3 feat
+4
+"
+                    .into(),
+                },
+                MergeChunk::Conflict {
+                    ours: "5 main
+"
+                    .into(),
+                    base: "5
+"
+                    .into(),
+                    theirs: "5 feat
+"
+                    .into(),
+                },
+            ]
+        );
+
+        let text = "1 both
+2
+3 feat
+4
+5 main
+";
+        s.resolve_conflict("a.txt", &Resolution::Text { text: text.into() })
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(f.path().join("a.txt")).unwrap(),
+            text
+        );
+        let status = s.status().unwrap();
+        assert_eq!(status.conflicted.len(), 1, "only gone.txt is left");
+        // Already resolved: the UI is out of date.
+        assert!(matches!(s.conflict_file("a.txt"), Err(Error::Stale)));
+    }
+
+    #[test]
+    fn whole_file_resolutions() {
+        let f = Fixture::new();
+        let s = conflicted_merge(&f);
+
+        let gone = s.conflict_file("gone.txt").unwrap();
+        assert!(gone.has_ours && !gone.has_theirs && gone.chunks.is_none());
+        // Taking the side that deleted it deletes it.
+        s.resolve_conflict("gone.txt", &Resolution::Theirs).unwrap();
+        assert!(!f.path().join("gone.txt").exists());
+
+        s.resolve_conflict("a.txt", &Resolution::Ours).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(f.path().join("a.txt")).unwrap(),
+            "1 main
+2
+3
+4
+5 main
+"
+        );
+        assert!(s.status().unwrap().conflicted.is_empty());
+        assert!(!s.op_control(OpControl::Continue).unwrap().stopped);
+    }
+
+    #[test]
+    fn external_merge_tool() {
+        let f = Fixture::new();
+        let s = conflicted_merge(&f);
+        f.run(&["config", "merge.tool", "copytheirs"]);
+        f.run(&[
+            "config",
+            "mergetool.copytheirs.cmd",
+            "cp \"$REMOTE\" \"$MERGED\"",
+        ]);
+        f.run(&["config", "mergetool.copytheirs.trustExitCode", "true"]);
+
+        s.merge_tool("a.txt").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(f.path().join("a.txt")).unwrap(),
+            "1 feat
+2
+3 feat
+4
+5 feat
+"
+        );
+        assert_eq!(s.status().unwrap().conflicted.len(), 1);
+        assert!(!f.path().join("a.txt.orig").exists());
     }
 
     #[test]

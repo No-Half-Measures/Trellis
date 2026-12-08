@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use crate::branch::{self, CheckoutTarget};
 use crate::cli::{Cancel, Git, Progress};
 use crate::commit::{self, BlobContent, CommitDetails, CommitStats, FileDiff};
+use crate::conflict::{self, ConflictFile, Resolution};
 use crate::error::{Error, Result};
 use crate::history::{CommitGraph, GraphOptions, GraphRow, GraphSummary};
 use crate::log::{self, Blame, FileHistoryEntry};
@@ -271,6 +272,20 @@ impl Session {
 
     pub fn op_control(&self, action: OpControl) -> Result<OpOutcome> {
         self.write(|| sequence::control(&self.git, &self.dir, &self.git_dir(), action))
+    }
+
+    pub fn conflict_file(&self, path: &str) -> Result<ConflictFile> {
+        conflict::conflict_file(&self.git, &self.dir, path)
+    }
+
+    /// Resolves conflicted `path` and stages it.
+    pub fn resolve_conflict(&self, path: &str, resolution: &Resolution) -> Result<()> {
+        self.write(|| conflict::resolve(&self.git, &self.dir, path, resolution))
+    }
+
+    /// Resolves `path` in the configured external merge tool.
+    pub fn merge_tool(&self, path: &str) -> Result<()> {
+        self.write(|| conflict::merge_tool(&self.git, &self.dir, path))
     }
 
     pub fn remotes(&self) -> Result<Vec<Remote>> {

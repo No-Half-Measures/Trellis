@@ -36,7 +36,17 @@ export type Run = <T>(
   opts?: RunOptions<T>,
 ) => Promise<T | undefined>;
 export type OpState = B.OpState_Serialize;
-export type { MergeMode, OpControl, OpOutcome, PullMode, ResetMode } from "../bindings";
+export type ConflictFile = B.ConflictFile_Serialize;
+export type {
+  MergeChunk,
+  MergeMode,
+  OpControl,
+  OpKind,
+  OpOutcome,
+  PullMode,
+  ResetMode,
+  Resolution,
+} from "../bindings";
 export type Remote = B.Remote_Serialize;
 export type PushOptions = B.PushOptions_Deserialize;
 

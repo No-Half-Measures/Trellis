@@ -66,7 +66,7 @@ pub(crate) fn discard_files(git: &Git, dir: &Path, files: &[StatusFile]) -> Resu
 }
 
 /// Joins a repo-relative path onto `dir`, refusing anything that escapes it.
-fn safe_join(dir: &Path, rel: &str) -> Result<std::path::PathBuf> {
+pub(crate) fn safe_join(dir: &Path, rel: &str) -> Result<std::path::PathBuf> {
     let rel = Path::new(rel);
     if rel
         .components()

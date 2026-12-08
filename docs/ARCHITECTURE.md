@@ -188,10 +188,14 @@ search 110 ms. linux.git has not been measured yet.
 - Commit diffs still use CodeMirror's diff; moving them to Rust hunks (with
   intraline ranges) is open.
 - **Merge editor:** when a file is conflicted, read stages 1/2/3 from the
-  index, run a 3-way merge in Rust (`gix-merge` or `diff3`) to get conflict
-  chunks, and render ours | theirs (read-only) above an editable result.
-  Saving writes the file and runs `git add`. An external tool can be
-  configured instead (`git mergetool --tool=…`).
+  index (`ls-files -u`, `cat-file`) and run `git merge-file -p --diff3` on
+  them with fixed labels. Rust splits the output into common text and
+  conflicts (ours/base/theirs). The UI shows current | incoming per
+  conflict with Current / Incoming / Both, then an editable result. Saving
+  writes the file and runs `git add`. A file that one side deleted, or that
+  is not UTF-8 text, only offers a whole-file choice (`checkout
+  --ours/--theirs` or `git rm`). The configured external tool runs via
+  `git mergetool --no-prompt` (without `.orig` backups).
 - **Blame / file history:** `gix` blame where it is supported, with `git
   blame --porcelain --incremental` as the fallback. Results stream in.
 

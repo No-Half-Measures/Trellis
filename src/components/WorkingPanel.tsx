@@ -150,7 +150,7 @@ export function WorkingPanel(props: Props) {
               <span className="error-text">Conflicted ({conflicted.length})</span>
             </h4>
             <p className="muted small">
-              Resolve these in your editor, then stage them to mark them resolved.
+              Click a file to resolve it here, or fix it in your editor and mark it resolved.
             </p>
             <ul className="file-list">
               {conflicted.map((f) =>

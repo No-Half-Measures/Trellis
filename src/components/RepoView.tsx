@@ -43,6 +43,7 @@ import { CommitPanel } from "./CommitPanel";
 import { ContextMenu, type MenuState } from "./ContextMenu";
 import { FileView, OpenFile } from "./FileView";
 import { Graph } from "./Graph";
+import { MergeEditor } from "./MergeEditor";
 import { OP_NAMES, OpBanner } from "./OpBanner";
 import { RepoDialog, type DialogSpec } from "./RepoDialog";
 import { Sidebar } from "./Sidebar";
@@ -116,6 +117,8 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
     () => commands.opState(id),
     String(id),
   );
+  const conflicted =
+    workFile !== null && (status.data?.conflicted.some((f) => f.path === workFile.path) ?? false);
   const changes = status.data
     ? new Set(
         [...status.data.staged, ...status.data.unstaged, ...status.data.conflicted].map(
@@ -251,6 +254,8 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
     const outcome = await run(label, () => commands.opControl(id, action), { refs: true });
     if (outcome && action !== "abort")
       onOutcome(op.data ? OP_NAMES[op.data.kind] : "Operation", outcome);
+    // Finished: the file that was open belongs to the old state.
+    if (outcome && !outcome.stopped) setWorkFile(null);
   };
 
   const selectWip = () => {
@@ -567,7 +572,19 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
             </button>
           </div>
         )}
-        {wip && workFile && (
+        {wip && workFile && conflicted && (
+          <MergeEditor
+            key={workFile.path}
+            sessionId={id}
+            path={workFile.path}
+            op={op.data?.kind ?? null}
+            busy={busy !== null}
+            run={run}
+            onClose={() => setWorkFile(null)}
+            onResolved={() => setWorkFile({ path: workFile.path, oldPath: null, side: "staged" })}
+          />
+        )}
+        {wip && workFile && !conflicted && (
           <WorkingDiffView
             sessionId={id}
             file={workFile}

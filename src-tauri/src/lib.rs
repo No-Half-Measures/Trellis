@@ -10,10 +10,10 @@ use std::sync::{Arc, Mutex};
 use error::IpcError;
 use git_core::{
     Blame, BlobContent, Cancel, CheckoutTarget, CommitDetails, CommitOptions, CommitResult,
-    CommitStats, DiffSide, FileDiff, FileHistoryEntry, Git, GraphOptions, GraphRow, GraphSummary,
-    HunkSelection, LineAction, MergeMode, OpControl, OpOutcome, OpState, Progress, PullMode,
-    PushOptions, RefList, Remote, RepoSummary, RepoWatcher, ResetMode, Session, StashAction,
-    StashOptions, StatusFile, WorkingDiff, WorkingStatus,
+    CommitStats, ConflictFile, DiffSide, FileDiff, FileHistoryEntry, Git, GraphOptions, GraphRow,
+    GraphSummary, HunkSelection, LineAction, MergeMode, OpControl, OpOutcome, OpState, Progress,
+    PullMode, PushOptions, RefList, Remote, RepoSummary, RepoWatcher, ResetMode, Resolution,
+    Session, StashAction, StashOptions, StatusFile, WorkingDiff, WorkingStatus,
 };
 use helper::{AskpassPrompt, EditRequest, HelperClosed, HelperEvent, HelperServer};
 use serde::Serialize;
@@ -410,6 +410,13 @@ session_command!(set_remote_url(name: String, url: String) -> (), |s| s
     .set_remote_url(&name, &url));
 session_command!(op_control(action: OpControl) -> OpOutcome, |s| s
     .op_control(action));
+session_command!(conflict_file(path: String) -> ConflictFile, |s| s
+    .conflict_file(&path));
+session_command!(
+    resolve_conflict(path: String, resolution: Resolution) -> (),
+    |s| s.resolve_conflict(&path, &resolution)
+);
+session_command!(merge_tool(path: String) -> (), |s| s.merge_tool(&path));
 
 fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
@@ -463,6 +470,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
             pick,
             reset,
             op_control,
+            conflict_file,
+            resolve_conflict,
+            merge_tool,
             cancel_op,
             helper_reply,
             remotes,

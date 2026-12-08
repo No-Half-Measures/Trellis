@@ -6,6 +6,7 @@
 mod branch;
 mod cli;
 mod commit;
+mod conflict;
 mod error;
 mod history;
 mod log;
@@ -26,6 +27,7 @@ pub use commit::{
     BlobContent, ChangeStatus, CommitDetails, CommitStats, FileChange, FileDiff, FileStat,
     Signature,
 };
+pub use conflict::{ConflictFile, MergeChunk, Resolution};
 pub use error::{Error, Result};
 pub use history::{GraphEdge, GraphOptions, GraphRow, GraphSummary, RefKind, RefLabel};
 pub use log::{Blame, BlameCommit, BlameLine, FileHistoryEntry};

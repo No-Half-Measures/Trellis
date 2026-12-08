@@ -888,6 +888,126 @@ pre.error {
   height: 100%;
 }
 
+.merge-hint {
+  margin: 0;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.merge-body {
+  overflow: hidden;
+}
+
+.merge-chunks {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 12px;
+}
+
+.merge-chunks pre,
+.merge-result {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.merge-common {
+  padding: 0 8px;
+  color: var(--muted);
+}
+
+.merge-expand {
+  display: block;
+  padding: 2px 0;
+  font-size: 11px;
+}
+
+.merge-conflict {
+  margin: 6px 0;
+  border: 1px solid color-mix(in srgb, #d9a62b 60%, var(--border));
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.merge-conflict-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 8px;
+  background: color-mix(in srgb, #d9a62b 18%, var(--panel));
+}
+
+.merge-choices {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.merge-conflict-bar .link {
+  margin-left: auto;
+}
+
+.merge-sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.merge-side {
+  min-width: 0;
+  padding: 4px 8px 6px;
+}
+
+.merge-side.ours {
+  border-right: 1px solid var(--border);
+  background: color-mix(in srgb, var(--renamed) 10%, var(--panel));
+}
+
+.merge-side.theirs {
+  background: color-mix(in srgb, var(--added) 10%, var(--panel));
+}
+
+.merge-side-title {
+  margin-bottom: 2px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.merge-base {
+  padding: 4px 8px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.merge-base summary {
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.merge-result {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 0;
+  resize: vertical;
+}
+
+.merge-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+}
+
 .placeholder {
   padding: 24px;
   color: var(--muted);

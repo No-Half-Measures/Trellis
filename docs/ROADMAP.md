@@ -63,7 +63,7 @@ are rough. Each phase ends with a usable build and a tagged pre-release.
 
 - [x] Interactive rebase editor (all actions, reorder, `--rebase-merges`)
 - [x] Sequence/editor helper (`trellis.exe --trellis-edit`)
-- [ ] Conflict list, 3-way merge editor, external merge tool option
+- [x] Conflict list, 3-way merge editor, external merge tool option
 
 **Exit:** resolve a multi-commit rebase with conflicts entirely in-app.
 

@@ -50,6 +50,9 @@ export const commands = {
 	pick: (sessionId: number, oid: string, revert: boolean, options?: InvokeOptions) => __TAURI_INVOKE<OpOutcome>("pick", { sessionId, oid, revert }, options),
 	reset: (sessionId: number, oid: string, mode: ResetMode, options?: InvokeOptions) => __TAURI_INVOKE<null>("reset", { sessionId, oid, mode }, options),
 	opControl: (sessionId: number, action: OpControl, options?: InvokeOptions) => __TAURI_INVOKE<OpOutcome>("op_control", { sessionId, action }, options),
+	conflictFile: (sessionId: number, path: string, options?: InvokeOptions) => __TAURI_INVOKE<ConflictFile_Serialize>("conflict_file", { sessionId, path }, options),
+	resolveConflict: (sessionId: number, path: string, resolution: Resolution, options?: InvokeOptions) => __TAURI_INVOKE<null>("resolve_conflict", { sessionId, path, resolution }, options),
+	mergeTool: (sessionId: number, path: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("merge_tool", { sessionId, path }, options),
 	/**  Cancels the network operation `op_id`, if it is still running. */
 	cancelOp: (opId: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("cancel_op", { opId }, options),
 	/**  Answers an `AskpassPrompt` or `EditRequest`; `None` cancels it. */
@@ -199,6 +202,44 @@ export type CommitStats_Serialize = {
 	added: number,
 	removed: number,
 	files: FileStat_Serialize[],
+};
+
+/**
+ *  A conflicted file. "Ours" is HEAD (during a rebase, the commits already
+ *  replayed); "theirs" is the commit being merged, picked or replayed.
+ */
+export type ConflictFile = ConflictFile_Serialize | ConflictFile_Deserialize;
+
+/**
+ *  A conflicted file. "Ours" is HEAD (during a rebase, the commits already
+ *  replayed); "theirs" is the commit being merged, picked or replayed.
+ */
+export type ConflictFile_Deserialize = {
+	path: string,
+	hasBase: boolean,
+	hasOurs: boolean,
+	hasTheirs: boolean,
+	/**
+	 *  The line-level merge, or `None` when a side deleted the file or it is
+	 *  not UTF-8 text; then only a whole-file choice is possible.
+	 */
+	chunks?: MergeChunk[] | null,
+};
+
+/**
+ *  A conflicted file. "Ours" is HEAD (during a rebase, the commits already
+ *  replayed); "theirs" is the commit being merged, picked or replayed.
+ */
+export type ConflictFile_Serialize = {
+	path: string,
+	hasBase: boolean,
+	hasOurs: boolean,
+	hasTheirs: boolean,
+	/**
+	 *  The line-level merge, or `None` when a side deleted the file or it is
+	 *  not UTF-8 text; then only a whole-file choice is possible.
+	 */
+	chunks: MergeChunk[] | null,
 };
 
 export type DiffLine = DiffLine_Serialize | DiffLine_Deserialize;
@@ -466,6 +507,10 @@ export type LineAction =
 
 export type LineKind = "context" | "added" | "removed";
 
+export type MergeChunk = 
+/**  Text both sides agree on, including changes merged cleanly. */
+{ kind: "common"; text: string } | { kind: "conflict"; ours: string; base: string; theirs: string };
+
 export type MergeMode = 
 /**  Fast-forward when possible, otherwise create a merge commit. */
 "default" | 
@@ -673,6 +718,12 @@ export type ResetMode =
 "mixed" | 
 /**  Move the branch and discard all changes. */
 "hard";
+
+export type Resolution = 
+/**  Write `text` as the file's content. */
+{ kind: "text"; text: string } | 
+/**  Take one side's whole file (deleting it if that side deleted it). */
+{ kind: "ours" } | { kind: "theirs" } | { kind: "delete" };
 
 export type Signature = {
 	name: string,

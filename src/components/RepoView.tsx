@@ -179,7 +179,7 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
     const timer = setInterval(() => {
       if (busyRef.current !== null) return;
       commands
-        .fetch(id, nextOpId(), null, new Channel<Progress>())
+        .fetch(id, nextOpId(), null, true, new Channel<Progress>())
         .then(() => setReload((r) => r + 1))
         .catch(() => {});
     }, AUTO_FETCH_MS);

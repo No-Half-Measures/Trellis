@@ -50,12 +50,14 @@ export const commands = {
 	opControl: (sessionId: number, action: OpControl, options?: InvokeOptions) => __TAURI_INVOKE<OpOutcome>("op_control", { sessionId, action }, options),
 	/**  Cancels the network operation `op_id`, if it is still running. */
 	cancelOp: (opId: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("cancel_op", { opId }, options),
+	/**  Answers an `AskpassPrompt`; `None` cancels it. */
+	askpassReply: (id: number, answer: string | null, options?: InvokeOptions) => __TAURI_INVOKE<void>("askpass_reply", { id, answer }, options),
 	remotes: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<Remote_Serialize[]>("remotes", { sessionId }, options),
 	addRemote: (sessionId: number, name: string, url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("add_remote", { sessionId, name, url }, options),
 	removeRemote: (sessionId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_remote", { sessionId, name }, options),
 	renameRemote: (sessionId: number, old: string, newName: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("rename_remote", { sessionId, old, newName }, options),
 	setRemoteUrl: (sessionId: number, name: string, url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_remote_url", { sessionId, name, url }, options),
-	fetch: (sessionId: number, opId: number, remote: string | null, onProgress: Channel<Progress_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<string>("fetch", { sessionId, opId, remote, onProgress }, options),
+	fetch: (sessionId: number, opId: number, remote: string | null, background: boolean, onProgress: Channel<Progress_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<string>("fetch", { sessionId, opId, remote, background, onProgress }, options),
 	pull: (sessionId: number, opId: number, mode: PullMode, onProgress: Channel<Progress_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<OpOutcome>("pull", { sessionId, opId, mode, onProgress }, options),
 	push: (sessionId: number, opId: number, options: PushOptions_Deserialize, onProgress: Channel<Progress_Deserialize>, _options?: InvokeOptions) => __TAURI_INVOKE<string>("push", { sessionId, opId, options, onProgress }, _options),
 	pushRef: (sessionId: number, opId: number, remote: string, fullName: string, remove: boolean, onProgress: Channel<Progress_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<string>("push_ref", { sessionId, opId, remote, fullName, remove, onProgress }, options),
@@ -63,10 +65,24 @@ export const commands = {
 
 /** Events */
 export const events = {
+	askpassClosed: makeEvent<AskpassClosed, AskpassClosed>("askpass-closed"),
+	askpassPrompt: makeEvent<AskpassPrompt, AskpassPrompt>("askpass-prompt"),
 	repoChanged: makeEvent<RepoChanged, RepoChanged>("repo-changed"),
 };
 
 /* Types */
+/**  The processes behind prompt `id` went away (e.g. the operation was cancelled). */
+export type AskpassClosed = {
+	id: number,
+};
+
+/**  git or ssh is waiting for an answer to `prompt`; reply with `askpass_reply`. */
+export type AskpassPrompt = {
+	id: number,
+	prompt: string,
+	kind: PromptKind,
+};
+
 export type Blame = {
 	commits: BlameCommit[],
 	lines: BlameLine[],
@@ -467,6 +483,15 @@ export type Progress_Serialize = {
 	phase: string,
 	percent: number | null,
 };
+
+/**  How the prompt should be answered. */
+export type PromptKind = 
+/**  A password, token or passphrase: hide the input. */
+"secret" | 
+/**  A user name. */
+"text" | 
+/**  A yes/no question, such as ssh's unknown host key check. */
+"confirm";
 
 export type PullMode = 
 /**  Only fast-forward; fail if the branches have diverged. */

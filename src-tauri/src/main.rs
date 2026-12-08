@@ -2,5 +2,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
+    // git and ssh run this executable to ask for credentials.
+    if let Some(code) = trellis_lib::askpass_helper() {
+        std::process::exit(code);
+    }
     trellis_lib::run()
 }

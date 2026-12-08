@@ -1310,6 +1310,11 @@ p.small {
   box-shadow: 0 10px 30px rgb(0 0 0 / 30%);
 }
 
+.askpass-prompt {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .modal h3 {
   margin: 0;
   font-size: 15px;

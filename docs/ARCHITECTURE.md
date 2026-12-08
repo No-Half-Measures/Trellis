@@ -75,9 +75,16 @@ behind a trait, so `gix` status can replace it once benchmarks favor it.
   pid, and cancelling kills the whole process tree (`taskkill /T /F`), since
   git spawns `git-remote-https` and ssh children. Output is redacted before
   logging (URLs with userinfo, tokens).
-- `GIT_ASKPASS` and `SSH_ASKPASS` point to a small bundled helper binary.
-  It talks to the app over a named pipe to show a passphrase or credential
-  prompt when GCM or ssh needs one.
+- During network commands, `GIT_ASKPASS` and `SSH_ASKPASS` (with
+  `SSH_ASKPASS_REQUIRE=force`) point at `trellis.exe` itself. Started with
+  the askpass environment, it opens no window: it sends the prompt over a
+  named pipe (random name, `reject_remote_clients`, plus a random token) to
+  the running app, which shows a dialog and sends back the answer. Git
+  Credential Manager, when configured, still answers first with its own UI.
+  Identical prompts that are pending at the same time share one dialog
+  (two fetches from one host; some antivirus sandboxes run a twin of the
+  helper). Background fetches pass no askpass and set
+  `GCM_INTERACTIVE=never`, so they fail instead of prompting.
 
 ## RepoSession
 

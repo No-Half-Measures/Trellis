@@ -38,6 +38,16 @@ impl fmt::Display for GitVersion {
 pub struct Git {
     path: PathBuf,
     version: GitVersion,
+    askpass: Option<Arc<Askpass>>,
+}
+
+/// A program that answers git's and ssh's credential and passphrase prompts
+/// during network commands (`GIT_ASKPASS` / `SSH_ASKPASS`).
+#[derive(Debug, Clone)]
+pub struct Askpass {
+    pub program: PathBuf,
+    /// Extra environment the program needs, e.g. how to reach the app.
+    pub env: Vec<(String, String)>,
 }
 
 impl Git {
@@ -53,7 +63,17 @@ impl Git {
                 required: MIN_GIT_VERSION.to_string(),
             });
         }
-        Ok(Self { path, version })
+        Ok(Self {
+            path,
+            version,
+            askpass: None,
+        })
+    }
+
+    /// Sends prompts from network commands to `askpass`.
+    pub fn with_askpass(mut self, askpass: Askpass) -> Self {
+        self.askpass = Some(Arc::new(askpass));
+        self
     }
 
     pub fn version(&self) -> GitVersion {
@@ -134,7 +154,10 @@ pub struct Progress {
 /// Cancels a running command (and its child processes, such as
 /// `git-remote-https` or `ssh`). Cloning shares the same token.
 #[derive(Debug, Clone, Default)]
-pub struct Cancel(Arc<Mutex<CancelState>>);
+pub struct Cancel {
+    state: Arc<Mutex<CancelState>>,
+    quiet: bool,
+}
 
 #[derive(Debug, Default)]
 struct CancelState {
@@ -143,8 +166,17 @@ struct CancelState {
 }
 
 impl Cancel {
+    /// A token for a background command, which must fail rather than ask the
+    /// user for credentials.
+    pub fn quiet() -> Self {
+        Self {
+            quiet: true,
+            ..Self::default()
+        }
+    }
+
     pub fn cancel(&self) {
-        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         state.cancelled = true;
         if let Some(pid) = state.pid {
             kill_tree(pid);
@@ -152,11 +184,14 @@ impl Cancel {
     }
 
     pub fn is_cancelled(&self) -> bool {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).cancelled
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .cancelled
     }
 
     fn set_pid(&self, pid: Option<u32>) -> bool {
-        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         state.pid = pid;
         !state.cancelled
     }
@@ -199,8 +234,17 @@ impl Git {
         if cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
-        let mut child = self
-            .command(cwd)
+        let mut cmd = self.command(cwd);
+        if cancel.quiet {
+            // Git Credential Manager would otherwise show its sign-in window.
+            cmd.env("GCM_INTERACTIVE", "never");
+        } else if let Some(askpass) = &self.askpass {
+            cmd.env("GIT_ASKPASS", &askpass.program)
+                .env("SSH_ASKPASS", &askpass.program)
+                .env("SSH_ASKPASS_REQUIRE", "force")
+                .envs(askpass.env.iter().map(|(k, v)| (k, v)));
+        }
+        let mut child = cmd
             .args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

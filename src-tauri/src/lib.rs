@@ -1,3 +1,4 @@
+pub mod askpass;
 mod error;
 mod settings;
 
@@ -6,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
+use askpass::{AskpassClosed, AskpassEvent, AskpassPrompt, AskpassServer};
 use error::IpcError;
 use git_core::{
     Blame, BlobContent, Cancel, CheckoutTarget, CommitDetails, CommitOptions, CommitResult,
@@ -36,6 +38,12 @@ struct AppState {
     settings: Settings,
     /// Cancel tokens of running network operations, by frontend-chosen id.
     ops: Mutex<HashMap<u32, Cancel>>,
+    askpass: Arc<AskpassServer>,
+}
+
+/// Runs the askpass helper if git started this process as one; see [`askpass`].
+pub fn askpass_helper() -> Option<i32> {
+    askpass::helper_main()
 }
 
 /// Registers a cancellable operation and removes it again when dropped.
@@ -46,8 +54,12 @@ struct OpGuard<'a> {
 }
 
 impl<'a> OpGuard<'a> {
-    fn new(state: &'a AppState, id: u32) -> Self {
-        let cancel = Cancel::default();
+    fn new(state: &'a AppState, id: u32, quiet: bool) -> Self {
+        let cancel = if quiet {
+            Cancel::quiet()
+        } else {
+            Cancel::default()
+        };
         state
             .ops
             .lock()
@@ -206,7 +218,7 @@ async fn clone_repo(
 ) -> Result<OpenedRepo, IpcError> {
     blocking(move || {
         let state = app.state::<AppState>();
-        let op = OpGuard::new(&state, op_id);
+        let op = OpGuard::new(&state, op_id, false);
         git_core::clone_repo(&state.git()?, &url, &dest, &op.cancel, |p| {
             let _ = on_progress.send(p);
         })?;
@@ -224,9 +236,17 @@ fn cancel_op(state: State<'_>, op_id: u32) {
     }
 }
 
+/// Answers an `AskpassPrompt`; `None` cancels it.
+#[tauri::command]
+#[specta::specta]
+fn askpass_reply(state: State<'_>, id: u32, answer: Option<String>) {
+    state.askpass.reply(id, answer);
+}
+
 /// Defines a cancellable command that streams progress over `on_progress`.
+/// It never prompts for credentials when `quiet` is true.
 macro_rules! network_command {
-    ($name:ident($($arg:ident: $ty:ty),* $(,)?) -> $ret:ty, |$s:ident, $c:ident, $p:ident| $body:expr) => {
+    ($name:ident($($arg:ident: $ty:ty),* $(,)?) -> $ret:ty, quiet: $quiet:expr, |$s:ident, $c:ident, $p:ident| $body:expr) => {
         #[tauri::command]
         #[specta::specta]
         async fn $name(
@@ -239,7 +259,7 @@ macro_rules! network_command {
             blocking(move || {
                 let state = app.state::<AppState>();
                 let $s = state.session(session_id)?;
-                let op = OpGuard::new(&state, op_id);
+                let op = OpGuard::new(&state, op_id, $quiet);
                 let $c = &op.cancel;
                 let $p = |p| {
                     let _ = on_progress.send(p);
@@ -251,17 +271,19 @@ macro_rules! network_command {
     };
 }
 
-network_command!(fetch(remote: Option<String>) -> String, |s, c, p| s.fetch(
-    remote.as_deref(),
-    c,
-    p
-));
-network_command!(pull(mode: PullMode) -> OpOutcome, |s, c, p| s
+// `background` fetches (auto-fetch) fail instead of asking for credentials.
+network_command!(
+    fetch(remote: Option<String>, background: bool) -> String,
+    quiet: background,
+    |s, c, p| s.fetch(remote.as_deref(), c, p)
+);
+network_command!(pull(mode: PullMode) -> OpOutcome, quiet: false, |s, c, p| s
     .pull(mode, c, p));
-network_command!(push(options: PushOptions) -> String, |s, c, p| s
+network_command!(push(options: PushOptions) -> String, quiet: false, |s, c, p| s
     .push(&options, c, p));
 network_command!(
     push_ref(remote: String, full_name: String, remove: bool) -> String,
+    quiet: false,
     |s, c, p| s.push_ref(&remote, &full_name, remove, c, p)
 );
 
@@ -385,7 +407,7 @@ session_command!(op_control(action: OpControl) -> OpOutcome, |s| s
 
 fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
-        .events(collect_events![RepoChanged])
+        .events(collect_events![RepoChanged, AskpassPrompt, AskpassClosed])
         .commands(collect_commands![
             git_info,
             startup_paths,
@@ -429,6 +451,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             reset,
             op_control,
             cancel_op,
+            askpass_reply,
             remotes,
             add_remote,
             remove_remote,
@@ -463,12 +486,26 @@ pub fn run() {
         .setup(move |app| {
             builder.mount_events(app);
             let config_dir = app.path().app_config_dir()?;
+            let askpass = AskpassServer::new();
+            let handle = app.handle().clone();
+            askpass.serve(move |event| {
+                let _ = match event {
+                    AskpassEvent::Prompt(e) => e.emit(&handle),
+                    AskpassEvent::Closed(e) => e.emit(&handle),
+                };
+            });
+            // Without the helper, git still uses Git Credential Manager if configured.
+            let git = Git::discover().map(|git| match askpass.config() {
+                Ok(config) => git.with_askpass(config),
+                Err(_) => git,
+            });
             app.manage(AppState {
-                git: Git::discover().map_err(|e| e.to_string()),
+                git: git.map_err(|e| e.to_string()),
                 sessions: Mutex::default(),
                 next_id: AtomicU32::new(1),
                 settings: Settings::load(&config_dir),
                 ops: Mutex::default(),
+                askpass,
             });
             Ok(())
         })

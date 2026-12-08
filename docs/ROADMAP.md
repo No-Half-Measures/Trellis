@@ -52,7 +52,7 @@ are rough. Each phase ends with a usable build and a tagged pre-release.
 - [x] Tags (lightweight/annotated, push/delete)
 - [x] Remotes management; fetch (auto-fetch), pull (ff/merge/rebase), push
       (force-with-lease) with streamed progress and cancel
-- [ ] Askpass helper + named-pipe prompt UI
+- [x] Askpass helper + named-pipe prompt UI
 - [x] Merge, cherry-pick, revert, reset; operation-state banner
 - [ ] Drag and drop on graph and sidebar
 - [ ] Configurable auto-fetch interval (fixed at 10 minutes for now)

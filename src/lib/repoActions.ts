@@ -43,7 +43,7 @@ export function splitRemoteRef(remotes: Remote[], name: string): [string, string
 export function fetchRemote(ctx: ActionContext, remote: string | null) {
   return ctx.runNetwork(
     remote ? `Fetching ${remote}` : "Fetching",
-    (op, progress) => commands.fetch(ctx.sessionId, op, remote, progress),
+    (op, progress) => commands.fetch(ctx.sessionId, op, remote, false, progress),
     { refs: true, success: () => (remote ? `Fetched ${remote}` : "Fetched all remotes") },
   );
 }

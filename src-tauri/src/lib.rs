@@ -8,21 +8,29 @@ use std::sync::{Arc, Mutex};
 
 use error::IpcError;
 use git_core::{
-    Blame, BlobContent, CommitDetails, FileDiff, FileHistoryEntry, Git, GraphOptions, GraphRow,
-    GraphSummary, Progress, RefList, RepoSummary, Session,
+    Blame, BlobContent, CommitDetails, CommitOptions, CommitResult, DiffSide, FileDiff,
+    FileHistoryEntry, Git, GraphOptions, GraphRow, GraphSummary, HunkSelection, LineAction,
+    Progress, RefList, RepoSummary, RepoWatcher, Session, StashAction, StashOptions, StatusFile,
+    WorkingDiff, WorkingStatus,
 };
 use serde::Serialize;
 use settings::{RecentRepo, Settings};
-use tauri::Manager;
 use tauri::ipc::Channel;
-use tauri_specta::{Builder, collect_commands};
+use tauri::{AppHandle, Manager};
+use tauri_specta::{Builder, Event, collect_commands, collect_events};
 
 /// Most rows a single `graph_rows` call returns.
 const MAX_PAGE: u32 = 1000;
 
+struct OpenRepo {
+    session: Arc<Session>,
+    /// Stops watching when the repository is closed.
+    _watcher: Option<RepoWatcher>,
+}
+
 struct AppState {
     git: Result<Git, String>,
-    sessions: Mutex<HashMap<u32, Arc<Session>>>,
+    sessions: Mutex<HashMap<u32, OpenRepo>>,
     next_id: AtomicU32,
     settings: Settings,
 }
@@ -37,18 +45,34 @@ impl AppState {
             .lock()
             .expect("sessions lock")
             .get(&id)
-            .cloned()
+            .map(|r| r.session.clone())
             .ok_or_else(|| IpcError::internal(format!("no open repository with id {id}")))
     }
 
-    fn open(&self, path: &Path) -> Result<OpenedRepo, IpcError> {
+    fn open(&self, app: &AppHandle, path: &Path) -> Result<OpenedRepo, IpcError> {
         let (session, summary) = Session::open(self.git()?, path)?;
         let root = session.dir().to_owned();
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let app = app.clone();
+        // Without a watcher the app still works; the user refreshes with F5.
+        let watcher = session
+            .watch(move |change| {
+                let _ = RepoChanged {
+                    session_id: id,
+                    refs: change.refs,
+                    worktree: change.worktree,
+                }
+                .emit(&app);
+            })
+            .ok();
+        let repo = OpenRepo {
+            session: Arc::new(session),
+            _watcher: watcher,
+        };
         self.sessions
             .lock()
             .expect("sessions lock")
-            .insert(id, Arc::new(session));
+            .insert(id, repo);
         self.settings.add_recent(&root);
         Ok(OpenedRepo {
             session_id: id,
@@ -75,6 +99,17 @@ struct OpenedRepo {
     name: String,
     path: PathBuf,
     summary: RepoSummary,
+}
+
+/// Something outside the app (or a write by it) changed the repository.
+#[derive(Clone, Serialize, specta::Type, tauri_specta::Event)]
+#[serde(rename_all = "camelCase")]
+struct RepoChanged {
+    session_id: u32,
+    /// Refs, HEAD or stashes moved: reload refs and the graph.
+    refs: bool,
+    /// The working tree or index changed: reload status.
+    worktree: bool,
 }
 
 /// Runs blocking git work off the async runtime's worker threads.
@@ -118,7 +153,7 @@ fn remove_recent_repo(state: State<'_>, path: PathBuf) {
 #[tauri::command]
 #[specta::specta]
 async fn open_repo(app: tauri::AppHandle, path: PathBuf) -> Result<OpenedRepo, IpcError> {
-    blocking(move || app.state::<AppState>().open(&path)).await
+    blocking(move || app.state::<AppState>().open(&app, &path)).await
 }
 
 #[tauri::command]
@@ -127,7 +162,7 @@ async fn init_repo(app: tauri::AppHandle, path: PathBuf) -> Result<OpenedRepo, I
     blocking(move || {
         let state = app.state::<AppState>();
         git_core::init_repo(&state.git()?, &path)?;
-        state.open(&path)
+        state.open(&app, &path)
     })
     .await
 }
@@ -145,7 +180,7 @@ async fn clone_repo(
         git_core::clone_repo(&state.git()?, &url, &dest, |p| {
             let _ = on_progress.send(p);
         })?;
-        state.open(&dest)
+        state.open(&app, &dest)
     })
     .await
 }
@@ -162,7 +197,7 @@ fn close_repo(state: State<'_>, session_id: u32) {
 
 /// Defines an async command that runs `$body` with the session on a blocking thread.
 macro_rules! session_command {
-    ($name:ident($($arg:ident: $ty:ty),*) -> $ret:ty, |$s:ident| $body:expr) => {
+    ($name:ident($($arg:ident: $ty:ty),* $(,)?) -> $ret:ty, |$s:ident| $body:expr) => {
         #[tauri::command]
         #[specta::specta]
         async fn $name(app: tauri::AppHandle, session_id: u32, $($arg: $ty),*) -> Result<$ret, IpcError> {
@@ -197,27 +232,73 @@ session_command!(
 session_command!(blame(oid: String, path: String) -> Blame, |s| s
     .blame(&oid, &path));
 
+session_command!(status() -> WorkingStatus, |s| s.status());
+session_command!(
+    working_diff(side: DiffSide, path: String, old_path: Option<String>) -> WorkingDiff,
+    |s| s.working_diff(side, &path, old_path.as_deref())
+);
+session_command!(
+    apply_lines(
+        path: String,
+        old_path: Option<String>,
+        action: LineAction,
+        selection: Vec<HunkSelection>,
+        diff_id: String,
+    ) -> (),
+    |s| s.apply_lines(&path, old_path.as_deref(), action, &selection, &diff_id)
+);
+session_command!(stage_files(paths: Vec<String>) -> (), |s| s.stage(&paths));
+session_command!(unstage_files(paths: Vec<String>) -> (), |s| s
+    .unstage(&paths));
+session_command!(discard_files(files: Vec<StatusFile>) -> (), |s| s
+    .discard(&files));
+session_command!(ignore_path(pattern: String) -> (), |s| s.ignore(&pattern));
+session_command!(
+    create_commit(message: String, options: CommitOptions) -> CommitResult,
+    |s| s.commit(&message, &options)
+);
+session_command!(head_message() -> Option<String>, |s| s.head_message());
+session_command!(stash_push(options: StashOptions) -> (), |s| s
+    .stash_push(&options));
+session_command!(
+    stash_action(index: u32, oid: String, action: StashAction) -> (),
+    |s| s.stash_action(index, &oid, action)
+);
+
 fn specta_builder() -> Builder<tauri::Wry> {
-    Builder::<tauri::Wry>::new().commands(collect_commands![
-        git_info,
-        startup_paths,
-        recent_repos,
-        remove_recent_repo,
-        open_repo,
-        init_repo,
-        clone_repo,
-        close_repo,
-        refs,
-        load_graph,
-        graph_rows,
-        row_of,
-        search,
-        commit_details,
-        file_diff,
-        file_at,
-        file_history,
-        blame,
-    ])
+    Builder::<tauri::Wry>::new()
+        .events(collect_events![RepoChanged])
+        .commands(collect_commands![
+            git_info,
+            startup_paths,
+            recent_repos,
+            remove_recent_repo,
+            open_repo,
+            init_repo,
+            clone_repo,
+            close_repo,
+            refs,
+            load_graph,
+            graph_rows,
+            row_of,
+            search,
+            commit_details,
+            file_diff,
+            file_at,
+            file_history,
+            blame,
+            status,
+            working_diff,
+            apply_lines,
+            stage_files,
+            unstage_files,
+            discard_files,
+            ignore_path,
+            create_commit,
+            head_message,
+            stash_push,
+            stash_action,
+        ])
 }
 
 /// Writes `src/bindings.ts`. Runs on debug startup and via
@@ -239,7 +320,8 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(builder.invoke_handler())
-        .setup(|app| {
+        .setup(move |app| {
+            builder.mount_events(app);
             let config_dir = app.path().app_config_dir()?;
             app.manage(AppState {
                 git: Git::discover().map_err(|e| e.to_string()),

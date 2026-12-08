@@ -39,9 +39,15 @@ interface Props {
   highlight: Set<number> | null;
   /** Scroll request; `n` changes to repeat a request for the same row. */
   scrollTo: { row: number; n: number } | null;
+  /** Uncommitted changes, shown as a row above everything; `null` when clean. */
+  wip: { changes: number } | null;
+  wipSelected: boolean;
+  onSelectWip: () => void;
 }
 
-export function Graph({ sessionId, summary, selectedRow, onSelect, highlight, scrollTo }: Props) {
+export function Graph(props: Props) {
+  const { sessionId, summary, selectedRow, onSelect, highlight, scrollTo } = props;
+  const { wip, wipSelected, onSelectWip } = props;
   const scrollRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const requested = useRef(new Set<number>());
@@ -49,6 +55,8 @@ export function Graph({ sessionId, summary, selectedRow, onSelect, highlight, sc
   const [viewH, setViewH] = useState(0);
   const [userW, setUserW] = useState(loadGraphWidth);
   const total = summary.totalRows;
+  /** List index of graph row 0; the WIP row, when shown, takes index 0. */
+  const off = wip ? 1 : 0;
   const graphW = userW ?? Math.min(Math.max(summary.maxCols + 1, 3) * LANE_W, MAX_GRAPH_W);
 
   /** Drag the Graph header's right edge to resize the column. */
@@ -74,7 +82,7 @@ export function Graph({ sessionId, summary, selectedRow, onSelect, highlight, sc
   };
 
   const virt = useVirtualizer({
-    count: total,
+    count: total + off,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => ROW_H,
     overscan: 20,
@@ -82,9 +90,9 @@ export function Graph({ sessionId, summary, selectedRow, onSelect, highlight, sc
     scrollPaddingStart: HEADER_H,
   });
   const items = virt.getVirtualItems();
-  const first = items[0]?.index ?? 0;
-  const last = items[items.length - 1]?.index ?? -1;
-  const rowAt = (i: number) => pages.get(Math.floor(i / PAGE))?.[i % PAGE];
+  const first = Math.max(0, (items[0]?.index ?? 0) - off);
+  const last = (items[items.length - 1]?.index ?? -1) - off;
+  const rowAt = (i: number) => (i < 0 ? undefined : pages.get(Math.floor(i / PAGE))?.[i % PAGE]);
 
   useEffect(() => {
     for (let p = Math.floor(first / PAGE); p <= Math.floor(last / PAGE); p++) {
@@ -106,8 +114,8 @@ export function Graph({ sessionId, summary, selectedRow, onSelect, highlight, sc
   }, []);
 
   useEffect(() => {
-    if (scrollTo) virt.scrollToIndex(scrollTo.row, { align: "center" });
-  }, [scrollTo, virt]);
+    if (scrollTo) virt.scrollToIndex(scrollTo.row + off, { align: "center" });
+  }, [scrollTo, virt, off]);
 
   const scrollOffset = virt.scrollOffset ?? 0;
   useLayoutEffect(() => {
@@ -125,8 +133,36 @@ export function Graph({ sessionId, summary, selectedRow, onSelect, highlight, sc
     const visible = Math.max(1, Math.floor((graphW - 4) / LANE_W));
     const x = (col: number) => Math.min(col, visible - 1) * LANE_W + LANE_W / 2 + 2;
 
+    const head = summary.headRow === null ? undefined : rowAt(summary.headRow);
+    if (wip) {
+      // Dashed node joined to HEAD by a dashed line.
+      const col = head?.col ?? 0;
+      const color = laneColor(head?.color ?? 0);
+      const wx = x(col);
+      const wy = ROW_H / 2 - scrollOffset;
+      ctx.strokeStyle = color;
+      ctx.setLineDash([3, 3]);
+      if (head && summary.headRow !== null) {
+        ctx.beginPath();
+        ctx.moveTo(wx, wy);
+        ctx.lineTo(wx, (summary.headRow + off) * ROW_H + ROW_H / 2 - scrollOffset);
+        ctx.stroke();
+      }
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(wx, wy, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (wipSelected) {
+        ctx.beginPath();
+        ctx.arc(wx, wy, 9, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
     for (const item of items) {
-      const row = rowAt(item.index);
+      const row = rowAt(item.index - off);
       if (!row) continue;
       const y = item.start - scrollOffset;
       const mid = y + ROW_H / 2;
@@ -173,7 +209,7 @@ export function Graph({ sessionId, summary, selectedRow, onSelect, highlight, sc
         ctx.fill();
         ctx.stroke();
       }
-      if (item.index === selectedRow) {
+      if (row.row === selectedRow) {
         ctx.strokeStyle = color;
         ctx.beginPath();
         ctx.arc(nx, mid, 9, 0, Math.PI * 2);
@@ -189,15 +225,21 @@ export function Graph({ sessionId, summary, selectedRow, onSelect, highlight, sc
       PageDown: 20,
       PageUp: -20,
     };
+    // Work in list indices, where the WIP row (if any) is 0.
+    const current = wipSelected && wip ? 0 : selectedRow === null ? -1 : selectedRow + off;
     let next: number | null = null;
-    if (e.key in step) next = (selectedRow ?? -1) + step[e.key];
+    if (e.key in step) next = current + step[e.key];
     else if (e.key === "Home") next = 0;
-    else if (e.key === "End") next = total - 1;
+    else if (e.key === "End") next = total + off - 1;
     if (next === null) return;
     e.preventDefault();
-    next = Math.max(0, Math.min(total - 1, next));
+    next = Math.max(0, Math.min(total + off - 1, next));
     virt.scrollToIndex(next, { align: "auto" });
-    const row = rowAt(next);
+    if (next < off) {
+      onSelectWip();
+      return;
+    }
+    const row = rowAt(next - off);
     if (row) onSelect(row);
   }
 
@@ -234,12 +276,36 @@ export function Graph({ sessionId, summary, selectedRow, onSelect, highlight, sc
         />
         <div style={{ height: virt.getTotalSize(), marginTop: -viewH, position: "relative" }}>
           {items.map((item) => {
-            const row = rowAt(item.index);
-            const dim = highlight !== null && !highlight.has(item.index);
+            if (item.index < off) {
+              return (
+                <div
+                  key="wip"
+                  className={`graph-row wip-row${wipSelected ? " selected" : ""}`}
+                  style={{
+                    transform: `translateY(${item.start}px)`,
+                    gridTemplateColumns: columns(graphW),
+                  }}
+                  onClick={onSelectWip}
+                >
+                  <span />
+                  <span />
+                  <span className="row-message">
+                    {"// WIP"}
+                    <span className="muted">
+                      {" "}
+                      · {wip?.changes} change{wip?.changes === 1 ? "" : "s"}
+                    </span>
+                  </span>
+                </div>
+              );
+            }
+            const index = item.index - off;
+            const row = rowAt(index);
+            const dim = highlight !== null && !highlight.has(index);
             return (
               <div
                 key={item.index}
-                className={`graph-row${item.index === selectedRow ? " selected" : ""}${dim ? " dim" : ""}`}
+                className={`graph-row${index === selectedRow ? " selected" : ""}${dim ? " dim" : ""}`}
                 style={{
                   transform: `translateY(${item.start}px)`,
                   gridTemplateColumns: columns(graphW),

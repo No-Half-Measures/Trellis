@@ -1,0 +1,52 @@
+import { useCallback, useState } from "react";
+
+export interface Toast {
+  id: number;
+  kind: "info" | "error";
+  text: string;
+  /** Extra output, such as git's stderr or hook output. */
+  detail?: string | null;
+}
+
+const INFO_MS = 4000;
+let nextId = 1;
+
+export function useToasts() {
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const dismiss = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
+  const push = useCallback(
+    (toast: Omit<Toast, "id">) => {
+      const id = nextId++;
+      setToasts((t) => [...t.slice(-4), { ...toast, id }]);
+      // Errors stay until dismissed so their output can be read.
+      if (toast.kind === "info") setTimeout(() => dismiss(id), INFO_MS);
+    },
+    [dismiss],
+  );
+  return { toasts, push, dismiss };
+}
+
+export function Toasts({
+  toasts,
+  onDismiss,
+}: {
+  toasts: Toast[];
+  onDismiss: (id: number) => void;
+}) {
+  if (toasts.length === 0) return null;
+  return (
+    <div className="toasts" role="status" aria-live="polite">
+      {toasts.map((t) => (
+        <div key={t.id} className={`toast ${t.kind}`}>
+          <div className="toast-head">
+            <span>{t.text}</span>
+            <button className="link" onClick={() => onDismiss(t.id)} aria-label="Dismiss">
+              ✕
+            </button>
+          </div>
+          {t.detail && <pre className="toast-detail">{t.detail}</pre>}
+        </div>
+      ))}
+    </div>
+  );
+}

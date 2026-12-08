@@ -1,0 +1,268 @@
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { MouseEvent, useRef, useState } from "react";
+import { commands } from "../bindings";
+import type { DiffLine, HunkSelection, LineAction, Run, WorkingDiff } from "../lib/types";
+import { useAsync } from "../lib/useAsync";
+import { confirmDiscard, type WorkingFile } from "./WorkingPanel";
+
+const ROW_H = 20;
+
+type Row = { hunk: number; header: string } | { hunk: number; index: number; line: DiffLine };
+
+interface Props {
+  sessionId: number;
+  file: WorkingFile;
+  /** Changes whenever the working tree or index may have changed. */
+  tick: number;
+  busy: boolean;
+  run: Run;
+  onSide: (side: WorkingFile["side"]) => void;
+  onClose: () => void;
+}
+
+/** A selected line, as `hunk:index`. */
+const lineKey = (hunk: number, index: number) => `${hunk}:${index}`;
+
+export function WorkingDiffView({ sessionId, file, tick, busy, run, onSide, onClose }: Props) {
+  const { path, oldPath, side } = file;
+  const fileKey = `${sessionId}:${side}:${path}:${oldPath}`;
+  const { data: diff, error } = useAsync<WorkingDiff>(
+    `${fileKey}:${tick}`,
+    () => commands.workingDiff(sessionId, side, path, oldPath),
+    fileKey,
+  );
+
+  const [sel, setSel] = useState<{ diffId: string; keys: Set<string>; anchor: string | null }>({
+    diffId: "",
+    keys: new Set(),
+    anchor: null,
+  });
+  const selected = diff && sel.diffId === diff.diffId ? sel.keys : new Set<string>();
+
+  const rows: Row[] = [];
+  diff?.hunks.forEach((h, hunk) => {
+    rows.push({ hunk, header: h.header });
+    h.lines.forEach((line, index) => rows.push({ hunk, index, line }));
+  });
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const virt = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => ROW_H,
+    overscan: 30,
+  });
+
+  const toggleLine = (e: MouseEvent, hunk: number, index: number) => {
+    if (!diff) return;
+    const key = lineKey(hunk, index);
+    const keys = new Set(selected);
+    const anchor = sel.diffId === diff.diffId ? sel.anchor : null;
+    const [aHunk, aIndex] = anchor?.split(":").map(Number) ?? [];
+    if (e.shiftKey && anchor && aHunk === hunk) {
+      // Select the changed lines between the anchor and here.
+      const [from, to] = [Math.min(aIndex, index), Math.max(aIndex, index)];
+      diff.hunks[hunk].lines.forEach((l, i) => {
+        if (i >= from && i <= to && l.kind !== "context") keys.add(lineKey(hunk, i));
+      });
+    } else if (keys.has(key)) {
+      keys.delete(key);
+    } else {
+      keys.add(key);
+    }
+    setSel({ diffId: diff.diffId, keys, anchor: key });
+  };
+
+  const apply = async (action: LineAction, selection: HunkSelection[], what: string) => {
+    if (!diff) return;
+    if (action === "discard" && !(await confirmDiscard(what))) return;
+    const label = { stage: "Staging", unstage: "Unstaging", discard: "Discarding" }[action];
+    await run(label, () =>
+      commands.applyLines(sessionId, path, oldPath, action, selection, diff.diffId),
+    );
+  };
+
+  const applySelected = (action: LineAction) => {
+    const byHunk = new Map<number, number[]>();
+    for (const key of selected) {
+      const [h, i] = key.split(":").map(Number);
+      byHunk.set(h, [...(byHunk.get(h) ?? []), i]);
+    }
+    const selection = [...byHunk].map(([hunk, lines]) => ({ hunk, lines }));
+    void apply(action, selection, `${selected.size} selected lines in ${path}`);
+  };
+
+  const fileActions =
+    side === "unstaged" ? (
+      <>
+        <button
+          disabled={busy}
+          onClick={async () => {
+            if (!(await confirmDiscard(`changes to ${path}`))) return;
+            const untracked = diff?.untracked ?? false;
+            await run("Discarding", () =>
+              commands.discardFiles(sessionId, [
+                { path, oldPath, status: untracked ? "untracked" : "modified" },
+              ]),
+            );
+          }}
+        >
+          Discard file
+        </button>
+        <button
+          disabled={busy}
+          onClick={() => run("Staging", () => commands.stageFiles(sessionId, [path]))}
+        >
+          Stage file
+        </button>
+      </>
+    ) : (
+      <button
+        disabled={busy}
+        onClick={() =>
+          run("Unstaging", () =>
+            commands.unstageFiles(sessionId, oldPath ? [path, oldPath] : [path]),
+          )
+        }
+      >
+        Unstage file
+      </button>
+    );
+
+  const empty = diff && !diff.binary && !diff.tooLarge && diff.hunks.length === 0;
+  const lineActions = diff && !diff.untracked;
+
+  return (
+    <div className="file-view">
+      <div className="file-toolbar">
+        <button onClick={onClose} title="Back to graph (Esc)">
+          ← Graph
+        </button>
+        <span className="file-title" title={oldPath ? `${oldPath} → ${path}` : path}>
+          {path}
+        </span>
+        <span className="segmented">
+          {(["unstaged", "staged"] as const).map((s) => (
+            <button key={s} aria-pressed={side === s} onClick={() => onSide(s)}>
+              {s === "unstaged" ? "Unstaged" : "Staged"}
+            </button>
+          ))}
+        </span>
+        {fileActions}
+      </div>
+
+      {selected.size > 0 && (
+        <div className="selection-bar">
+          <span>
+            {selected.size} line{selected.size === 1 ? "" : "s"} selected
+          </span>
+          {side === "unstaged" ? (
+            <>
+              <button className="primary" disabled={busy} onClick={() => applySelected("stage")}>
+                Stage lines
+              </button>
+              {lineActions && (
+                <button disabled={busy} onClick={() => applySelected("discard")}>
+                  Discard lines
+                </button>
+              )}
+            </>
+          ) : (
+            <button className="primary" disabled={busy} onClick={() => applySelected("unstage")}>
+              Unstage lines
+            </button>
+          )}
+          <button
+            className="link"
+            onClick={() => setSel({ diffId: "", keys: new Set(), anchor: null })}
+          >
+            Clear
+          </button>
+        </div>
+      )}
+
+      <div className="file-body">
+        {error && <p className="error">{error}</p>}
+        {!diff && !error && <p className="hint">Loading…</p>}
+        {diff?.binary && (
+          <p className="placeholder">Binary file; stage or discard it as a whole.</p>
+        )}
+        {diff?.tooLarge && (
+          <p className="placeholder">This diff is too large to show; stage or discard the file.</p>
+        )}
+        {empty && (
+          <p className="placeholder">
+            No {side} changes in this file.{" "}
+            <button
+              className="link"
+              onClick={() => onSide(side === "staged" ? "unstaged" : "staged")}
+            >
+              Show {side === "staged" ? "unstaged" : "staged"} changes
+            </button>
+          </p>
+        )}
+        {diff && rows.length > 0 && (
+          <div className="hunks" ref={scrollRef}>
+            <div style={{ height: virt.getTotalSize(), position: "relative" }}>
+              {virt.getVirtualItems().map((item) => {
+                const row = rows[item.index];
+                const style = { transform: `translateY(${item.start}px)` };
+                if ("header" in row) {
+                  const all = [{ hunk: row.hunk, lines: null }];
+                  return (
+                    <div key={item.index} className="hunk-header" style={style}>
+                      <code>{row.header}</code>
+                      <span className="hunk-actions">
+                        {side === "unstaged" ? (
+                          <>
+                            {lineActions && (
+                              <button
+                                disabled={busy}
+                                onClick={() => void apply("discard", all, `this hunk of ${path}`)}
+                              >
+                                Discard hunk
+                              </button>
+                            )}
+                            <button disabled={busy} onClick={() => void apply("stage", all, "")}>
+                              Stage hunk
+                            </button>
+                          </>
+                        ) : (
+                          <button disabled={busy} onClick={() => void apply("unstage", all, "")}>
+                            Unstage hunk
+                          </button>
+                        )}
+                      </span>
+                    </div>
+                  );
+                }
+                const { line, hunk, index } = row;
+                const changed = line.kind !== "context";
+                const isSel = selected.has(lineKey(hunk, index));
+                return (
+                  <div
+                    key={item.index}
+                    className={`diff-line ${line.kind}${isSel ? " picked" : ""}`}
+                    style={style}
+                    onClick={changed ? (e) => toggleLine(e, hunk, index) : undefined}
+                    title={changed ? "Click to select; Shift+click selects a range" : undefined}
+                  >
+                    <span className="ln">{line.oldLine ?? ""}</span>
+                    <span className="ln">{line.newLine ?? ""}</span>
+                    <span className="sign">
+                      {line.kind === "added" ? "+" : line.kind === "removed" ? "−" : " "}
+                    </span>
+                    <span className="text">
+                      {line.text}
+                      {line.noNewline && <span className="muted"> ⏎̸ no newline at end</span>}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

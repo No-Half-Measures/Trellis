@@ -53,8 +53,8 @@ crates are added in the phase that needs them.
   signing, LFS filters, `core.autocrlf`, sparse checkout and fsmonitor
   automatically.
 
-**Status** starts on the CLI (`git status --porcelain=v2 -z --branch
---untracked-files=all`), because on Windows the CLI with the built-in
+**Status** starts on the CLI (`git --no-optional-locks status
+--porcelain=v2 -z --branch --untracked-files=all`), because on Windows the CLI with the built-in
 fsmonitor and untracked cache is the fastest option on large repos. It sits
 behind a trait, so `gix` status can replace it once benchmarks favor it.
 
@@ -83,17 +83,20 @@ One `RepoSession` per open repo tab, held in Tauri state behind an
 `Arc`. It owns:
 
 - `gix::ThreadSafeRepository` for reads.
-- **Op queue:** a single writer task (tokio mpsc). Mutating commands run
-  strictly one at a time, so two clicks cannot race on `index.lock`. Reads run
-  concurrently and never block on the queue.
+- **Single writer:** mutating commands hold a per-session write lock, so they
+  run strictly one at a time and two clicks cannot race on `index.lock`.
+  Reads run concurrently and never take the lock. (The op log in Phase 4
+  will turn this into a queue that records each op.)
 - **Watcher:** `notify` (ReadDirectoryChangesW) on the work tree and `.git`,
-  debounced by 150 ms and classified into `RefsChanged`, `IndexChanged`,
-  `WorktreeChanged` and `OpStateChanged` (MERGE_HEAD, rebase-merge/, …).
-  Changes the app made itself are suppressed while its own op runs, then one
-  consolidated refresh is sent afterward.
-- **Repo version counters:** `refs_version` and `worktree_version`. The
-  frontend's query keys include these, so events only invalidate what
-  changed.
+  debounced by 250 ms. Each batch is classified as a refs change (HEAD,
+  `refs/`, `packed-refs`, `FETCH_HEAD`, …), a worktree change (`index`, or
+  any work-tree path that is not gitignored), or both (MERGE_HEAD,
+  `rebase-*`). `.lock` files, `objects/` and `logs/` are ignored. The app's
+  own writes are not suppressed; they produce the same events, which the
+  frontend handles like any other refresh.
+- **Refresh counters:** the frontend keeps a refs counter and a worktree
+  counter. The typed `repo-changed` event bumps whichever changed, and the
+  `useAsync` keys include them, so an event only reloads what changed.
 - **Operation state** detection: merge, rebase (apply/merge), cherry-pick,
   revert, bisect, with step `n/m`. It drives the banner.
 
@@ -128,8 +131,9 @@ Implemented in Phase 1 (`crates/graph`, `crates/git-core/src/history.rs`).
    `graph_rows(session, start, count)` per 200-row page and receives node,
    edges, passes, refs and the decoded subject/author/time. Nothing
    proportional to the full history crosses IPC.
-5. **Refresh:** currently manual (F5); the watcher arrives in Phase 2. The
-   selection is preserved by OID.
+5. **Refresh:** on watcher refs events and F5. The selection is preserved by
+   OID. Uncommitted changes appear as a WIP row above the graph, joined to
+   HEAD by a dashed line.
 6. **Rendering:** a virtualized list (TanStack Virtual) of DOM rows plus one
    sticky `<canvas>` for the visible window's lanes, redrawn on scroll. The
    graph column is resizable; lanes beyond its width are pinned to the edge
@@ -156,12 +160,21 @@ search 110 ms. linux.git has not been measured yet.
   file name. Images are shown side by side. Blobs missing from a partial
   clone are read with `git cat-file`, which fetches them from the promisor
   remote.
-- **Phase 2:** partial staging needs hunks in Rust, so line diffs move to
-  `gix` / `imara-diff` (histogram) and are sent as hunks with intraline
-  ranges.
-- Partial staging builds a patch from the selected hunks or lines and
-  applies it with `git apply --cached` (`--reverse` to unstage). Line ends
-  follow the file's original encoding.
+- **Working-tree diffs (Phase 2)** come from `git diff` (`--cached` for the
+  staged side; `--no-index` against `/dev/null` for untracked files), parsed
+  into hunks in Rust and sent with a `diff_id` hash of git's raw output.
+  Hunks are shown in the app's own virtualized line view, not CodeMirror, so
+  lines can be selected.
+- **Partial staging:** the UI sends only hunk and line indices plus the
+  `diff_id`. Rust re-runs the diff and refuses with a `stale` error if the
+  id changed, then builds the patch from git's raw bytes, so encodings, CRLF
+  and trailing whitespace never pass through the frontend. Unselected lines
+  are rewritten (forward: `-` becomes context and `+` is dropped; reverse
+  for unstage/discard: `+` becomes context and `-` is dropped) and the patch
+  goes to `git apply --recount` (`--cached` for the index, `--reverse` to
+  unstage or discard).
+- Commit diffs still use CodeMirror's diff; moving them to Rust hunks (with
+  intraline ranges) is open.
 - **Merge editor:** when a file is conflicted, read stages 1/2/3 from the
   index, run a 3-way merge in Rust (`gix-merge` or `diff3`) to get conflict
   chunks, and render ours | theirs (read-only) above an editable result.
@@ -253,12 +266,17 @@ picks up any Git changes made in the terminal.
 ## IPC and frontend state
 
 - Commands and types are generated with `tauri-specta`. Errors are a typed
-  enum (`GitError { kind, message, stderr? }`) that the UI maps to toasts and
+  enum (`IpcError { kind, message, stderr? }`) that the UI maps to toasts and
   dialogs.
 - Read results are fetched with a small `useAsync(key, fn)` hook, where the
-  key encodes every input (session, oid, path, a reload counter). Watcher
-  events will bump that counter in Phase 2. A query library can replace it
-  if caching across views becomes necessary.
+  key encodes every input (session, oid, path, the refresh counters). An
+  optional group keeps the previous result visible while the same view
+  refreshes. A query library can replace it if caching across views
+  becomes necessary.
+- Writes go through one `run(label, fn)` helper in the repo view. It
+  disables write buttons while busy, reports failures as toasts with git's
+  stderr (including hook output), and bumps the refresh counters afterward.
+  Discards and stash drops ask for confirmation through the dialog plugin.
 - UI state (selection, open tabs, search) is React component state. Settings
   (recent repos) are persisted by Rust to Tauri's app config directory
   (`%APPDATA%\dev.trellis.app\settings.json`); per-viewer view preferences

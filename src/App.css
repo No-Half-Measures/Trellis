@@ -931,3 +931,271 @@ pre.error {
   color: var(--muted);
   text-align: right;
 }
+
+/* Working tree */
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+button.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 85%, #000);
+}
+
+textarea {
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 8px;
+  resize: vertical;
+}
+
+textarea:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.small {
+  font-size: 12px;
+}
+
+.warn {
+  color: #c7891f;
+}
+
+p.small {
+  margin: 4px 0;
+}
+
+.repo {
+  position: relative;
+}
+
+.wip-row .row-message {
+  font-style: italic;
+}
+
+.details-wip {
+  height: 100%;
+}
+
+.working-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.working-lists {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 14px 12px;
+}
+
+.working-lists .files-title {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+  margin: 12px 0 4px;
+}
+
+.title-actions {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+  font-weight: 400;
+}
+
+.title-actions button {
+  padding: 0 6px;
+  font-size: 11px;
+}
+
+.commit-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--panel-2);
+}
+
+.summary-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.summary-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.counter {
+  width: 28px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: right;
+}
+
+.commit-editor textarea {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.commit-options {
+  display: flex;
+  gap: 14px;
+}
+
+.selection-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--select);
+}
+
+.hunks {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.hunk-header,
+.diff-line {
+  position: absolute;
+  top: 0;
+  left: 0;
+  min-width: 100%;
+  height: 20px;
+  line-height: 20px;
+  white-space: pre;
+}
+
+.hunk-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 8px;
+  background: var(--panel-2);
+  color: var(--muted);
+  border-top: 1px solid var(--border);
+}
+
+.hunk-actions {
+  position: sticky;
+  right: 8px;
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+  font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+}
+
+.hunk-actions button {
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.diff-line {
+  display: grid;
+  grid-template-columns: 48px 48px 16px 1fr;
+}
+
+.diff-line.added,
+.diff-line.removed {
+  cursor: pointer;
+}
+
+.diff-line.added {
+  background: color-mix(in srgb, var(--added) 14%, transparent);
+}
+
+.diff-line.removed {
+  background: color-mix(in srgb, var(--deleted) 14%, transparent);
+}
+
+.diff-line.picked {
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+.diff-line.added.picked {
+  background: color-mix(in srgb, var(--added) 34%, transparent);
+}
+
+.diff-line.removed.picked {
+  background: color-mix(in srgb, var(--deleted) 34%, transparent);
+}
+
+.diff-line .ln {
+  padding-right: 8px;
+  color: var(--muted);
+  text-align: right;
+  user-select: none;
+}
+
+.diff-line .sign {
+  color: var(--muted);
+  user-select: none;
+}
+
+.busy {
+  position: absolute;
+  bottom: 10px;
+  left: 10px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--muted);
+}
+
+.toasts {
+  position: absolute;
+  /* Clear of the details panel, so the commit button stays usable. */
+  right: 354px;
+  bottom: 14px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 360px;
+}
+
+.toast {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 4px;
+  background: var(--panel);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 18%);
+}
+
+.toast.error {
+  border-left-color: var(--danger);
+}
+
+.toast-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.toast-detail {
+  max-height: 160px;
+  margin: 6px 0 0;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--muted);
+}

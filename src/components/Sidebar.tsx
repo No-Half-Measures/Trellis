@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { BranchRef, GraphOptions, RefList } from "../lib/types";
+import type { BranchRef, GraphOptions, RefList, StashAction, StashRef } from "../lib/types";
 
 interface Props {
   refs: RefList;
@@ -7,6 +7,8 @@ interface Props {
   onOptions: (options: GraphOptions) => void;
   /** Select the commit `oid` in the graph. */
   onJump: (oid: string) => void;
+  onStash: (stash: StashRef, action: StashAction) => void;
+  busy: boolean;
 }
 
 interface TreeNode {
@@ -36,7 +38,7 @@ function buildTree(items: BranchRef[]): TreeNode[] {
   return root.children;
 }
 
-export function Sidebar({ refs, options, onOptions, onJump }: Props) {
+export function Sidebar({ refs, options, onOptions, onJump, onStash, busy }: Props) {
   const [filter, setFilter] = useState("");
   const [closed, setClosed] = useState(() => new Set<string>());
   const f = filter.toLowerCase();
@@ -183,6 +185,18 @@ export function Sidebar({ refs, options, onOptions, onJump }: Props) {
               title={s.message}
             >
               <span className="tree-name">{s.message}</span>
+              <span className="tree-actions" onClick={(e) => e.stopPropagation()}>
+                {(["apply", "pop", "drop"] as const).map((action) => (
+                  <button
+                    key={action}
+                    disabled={busy}
+                    title={`${action[0].toUpperCase()}${action.slice(1)} stash@{${s.index}}`}
+                    onClick={() => onStash(s, action)}
+                  >
+                    {action === "apply" ? "Apply" : action === "pop" ? "Pop" : "Drop"}
+                  </button>
+                ))}
+              </span>
             </div>
           )),
         )}

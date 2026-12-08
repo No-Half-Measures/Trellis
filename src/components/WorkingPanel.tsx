@@ -1,0 +1,321 @@
+import { confirm } from "@tauri-apps/plugin-dialog";
+import { KeyboardEvent, useState } from "react";
+import { commands } from "../bindings";
+import { shortOid, splitPath } from "../lib/format";
+import type { DiffSide, Run, StatusFile, WorkingStatus } from "../lib/types";
+
+const SUMMARY_SOFT = 50;
+const SUMMARY_HARD = 72;
+const BODY_WIDTH = 72;
+
+const STATUS: Record<StatusFile["status"], [string, string]> = {
+  added: ["A", "added"],
+  modified: ["M", "modified"],
+  deleted: ["D", "deleted"],
+  renamed: ["R", "renamed"],
+  copied: ["C", "copied"],
+  typeChanged: ["T", "modified"],
+  untracked: ["+", "added"],
+  conflicted: ["!", "deleted"],
+};
+
+export interface WorkingFile {
+  path: string;
+  oldPath: string | null;
+  side: DiffSide;
+}
+
+interface Props {
+  sessionId: number;
+  status: WorkingStatus;
+  busy: boolean;
+  run: Run;
+  open: WorkingFile | null;
+  onOpen: (file: WorkingFile) => void;
+  onCommitted: (oid: string) => void;
+}
+
+/** An anchored, glob-escaped .gitignore pattern for exactly `path`. */
+export const ignorePattern = (path: string) => "/" + path.replace(/[*?[\]\\]/g, "\\$&");
+
+export async function confirmDiscard(what: string) {
+  return confirm(`Discard ${what}? This cannot be undone.`, {
+    title: "Discard changes",
+    kind: "warning",
+    okLabel: "Discard",
+  });
+}
+
+export function WorkingPanel(props: Props) {
+  const { sessionId, status, busy, run, open, onOpen, onCommitted } = props;
+  const [summary, setSummary] = useState("");
+  const [body, setBody] = useState("");
+  const [amend, setAmend] = useState(false);
+  const [signoff, setSignoff] = useState(false);
+  /** HEAD's message as loaded for amend, to tell whether the user edited it. */
+  const [loaded, setLoaded] = useState<string | null>(null);
+
+  const { staged, unstaged, conflicted } = status;
+  const message = body.trim() ? `${summary.trim()}\n\n${body.trimEnd()}` : summary.trim();
+  const longLines = body.split("\n").filter((l) => l.length > BODY_WIDTH).length;
+  const canCommit =
+    !busy && summary.trim() !== "" && conflicted.length === 0 && (amend || staged.length > 0);
+
+  const toggleAmend = async (on: boolean) => {
+    setAmend(on);
+    if (on && !summary && !body) {
+      const head = await commands.headMessage(sessionId).catch(() => null);
+      if (head === null) return;
+      const [first, ...rest] = head.split("\n");
+      setSummary(first);
+      setBody(rest.join("\n").trim());
+      setLoaded(head);
+    } else if (!on && loaded !== null) {
+      if (message === loaded.trim()) {
+        setSummary("");
+        setBody("");
+      }
+      setLoaded(null);
+    }
+  };
+
+  const commit = async () => {
+    if (!canCommit) return;
+    const result = await run(
+      amend ? "Amending commit" : "Committing",
+      () => commands.createCommit(sessionId, message, { amend, signoff }),
+      {
+        refs: true,
+        success: (r) => ({ text: `Committed ${shortOid(r.oid)}`, detail: r.output }),
+      },
+    );
+    if (!result) return;
+    setSummary("");
+    setBody("");
+    setAmend(false);
+    setLoaded(null);
+    onCommitted(result.oid);
+  };
+
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === "Enter" && e.ctrlKey) {
+      e.preventDefault();
+      void commit();
+    }
+  };
+
+  const stage = (paths: string[]) => run("Staging", () => commands.stageFiles(sessionId, paths));
+  const unstage = (paths: string[]) =>
+    run("Unstaging", () => commands.unstageFiles(sessionId, paths));
+  const discard = async (files: StatusFile[]) => {
+    const what =
+      files.length === 1 ? `changes to ${files[0].path}` : `${files.length} files' changes`;
+    if (!(await confirmDiscard(what))) return;
+    await run("Discarding", () => commands.discardFiles(sessionId, files));
+  };
+
+  const fileRow = (f: StatusFile, side: DiffSide, actions: React.ReactNode) => {
+    const [dir, name] = splitPath(f.path);
+    const [letter, cls] = STATUS[f.status];
+    const selected = open?.path === f.path && open.side === side;
+    return (
+      <li
+        key={f.path}
+        className={selected ? "selected" : undefined}
+        title={f.oldPath ? `${f.oldPath} → ${f.path}` : f.path}
+        onClick={() => onOpen({ path: f.path, oldPath: f.oldPath, side })}
+      >
+        <span className={`status ${cls}`} title={f.status}>
+          {letter}
+        </span>
+        <span className="file-path">
+          <bdi>
+            <span className="muted">{dir}</span>
+            {name}
+          </bdi>
+        </span>
+        <span className="file-actions" onClick={(e) => e.stopPropagation()}>
+          {actions}
+        </span>
+      </li>
+    );
+  };
+
+  return (
+    <div className="working-panel">
+      <div className="working-lists">
+        {conflicted.length > 0 && (
+          <section>
+            <h4 className="files-title">
+              <span className="error-text">Conflicted ({conflicted.length})</span>
+            </h4>
+            <p className="muted small">
+              Resolve these in your editor, then stage them to mark them resolved.
+            </p>
+            <ul className="file-list">
+              {conflicted.map((f) =>
+                fileRow(
+                  f,
+                  "unstaged",
+                  <button disabled={busy} onClick={() => stage([f.path])}>
+                    Mark resolved
+                  </button>,
+                ),
+              )}
+            </ul>
+          </section>
+        )}
+
+        <section>
+          <h4 className="files-title">
+            Unstaged ({unstaged.length})
+            <span className="title-actions">
+              <button
+                disabled={busy || unstaged.length === 0}
+                onClick={() => void discard(unstaged)}
+              >
+                Discard all
+              </button>
+              <button disabled={busy || unstaged.length === 0} onClick={() => stage([])}>
+                Stage all
+              </button>
+            </span>
+          </h4>
+          {unstaged.length === 0 && <p className="muted small">No unstaged changes.</p>}
+          <ul className="file-list">
+            {unstaged.map((f) =>
+              fileRow(
+                f,
+                "unstaged",
+                <>
+                  {f.status === "untracked" && (
+                    <button
+                      disabled={busy}
+                      title={`Add ${ignorePattern(f.path)} to .gitignore`}
+                      onClick={() =>
+                        run("Ignoring", () => commands.ignorePath(sessionId, ignorePattern(f.path)))
+                      }
+                    >
+                      Ignore
+                    </button>
+                  )}
+                  <button
+                    disabled={busy}
+                    title="Stash this file"
+                    onClick={() =>
+                      run(
+                        "Stashing",
+                        () =>
+                          commands.stashPush(sessionId, {
+                            paths: [f.path],
+                            includeUntracked: f.status === "untracked",
+                          }),
+                        { refs: true },
+                      )
+                    }
+                  >
+                    Stash
+                  </button>
+                  <button disabled={busy} onClick={() => void discard([f])}>
+                    Discard
+                  </button>
+                  <button disabled={busy} onClick={() => stage([f.path])}>
+                    Stage
+                  </button>
+                </>,
+              ),
+            )}
+          </ul>
+        </section>
+
+        <section>
+          <h4 className="files-title">
+            Staged ({staged.length})
+            <span className="title-actions">
+              <button disabled={busy || staged.length === 0} onClick={() => unstage([])}>
+                Unstage all
+              </button>
+            </span>
+          </h4>
+          {staged.length === 0 && <p className="muted small">Nothing staged.</p>}
+          <ul className="file-list">
+            {staged.map((f) =>
+              fileRow(
+                f,
+                "staged",
+                <button
+                  disabled={busy}
+                  onClick={() => unstage(f.oldPath ? [f.path, f.oldPath] : [f.path])}
+                >
+                  Unstage
+                </button>,
+              ),
+            )}
+          </ul>
+        </section>
+      </div>
+
+      <form
+        className="commit-editor"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void commit();
+        }}
+      >
+        <div className="summary-row">
+          <input
+            value={summary}
+            onChange={(e) => setSummary(e.currentTarget.value.replace(/\n/g, " "))}
+            onKeyDown={onKey}
+            placeholder="Summary"
+            aria-label="Commit summary"
+          />
+          <span
+            className={`counter${summary.length > SUMMARY_HARD ? " error-text" : summary.length > SUMMARY_SOFT ? " warn" : ""}`}
+            title={`Keep summaries under ${SUMMARY_SOFT} characters (${SUMMARY_HARD} at most)`}
+          >
+            {SUMMARY_SOFT - summary.length}
+          </span>
+        </div>
+        <textarea
+          value={body}
+          onChange={(e) => setBody(e.currentTarget.value)}
+          onKeyDown={onKey}
+          placeholder="Description"
+          aria-label="Commit description"
+          rows={5}
+        />
+        {longLines > 0 && (
+          <p className="warn small">
+            {longLines} line{longLines === 1 ? "" : "s"} over {BODY_WIDTH} characters
+          </p>
+        )}
+        <div className="commit-options">
+          <label className="toggle">
+            <input
+              type="checkbox"
+              checked={amend}
+              onChange={(e) => void toggleAmend(e.currentTarget.checked)}
+            />
+            Amend
+          </label>
+          <label className="toggle">
+            <input
+              type="checkbox"
+              checked={signoff}
+              onChange={(e) => setSignoff(e.currentTarget.checked)}
+            />
+            Sign off
+          </label>
+        </div>
+        <button type="submit" className="primary" disabled={!canCommit} title="Ctrl+Enter">
+          {amend
+            ? "Amend previous commit"
+            : staged.length === 0
+              ? "Stage changes to commit"
+              : `Commit ${staged.length} file${staged.length === 1 ? "" : "s"}`}
+        </button>
+      </form>
+    </div>
+  );
+}

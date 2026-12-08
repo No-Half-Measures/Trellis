@@ -17,6 +17,8 @@ pub enum ErrorKind {
     GitTooOld,
     NotARepo,
     Command,
+    /// The data the action was based on changed; refresh and retry.
+    Stale,
     Internal,
 }
 
@@ -48,6 +50,7 @@ impl From<git_core::Error> for IpcError {
             E::GitTooOld { .. } => (ErrorKind::GitTooOld, None),
             E::NotARepo(_) => (ErrorKind::NotARepo, None),
             E::Command { stderr, .. } => (ErrorKind::Command, Some(stderr)),
+            E::Stale => (ErrorKind::Stale, None),
             E::BadVersion(_) | E::Io(_) | E::Gix(_) => (ErrorKind::Internal, None),
         };
         Self {

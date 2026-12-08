@@ -12,3 +12,23 @@ export type CommitDetails = B.CommitDetails_Serialize;
 export type FileChange = B.FileChange_Serialize;
 export type FileHistoryEntry = B.FileHistoryEntry_Serialize;
 export type Progress = B.Progress_Deserialize;
+export type WorkingStatus = B.WorkingStatus_Serialize;
+export type StatusFile = B.StatusFile_Serialize;
+export type WorkingDiff = B.WorkingDiff_Serialize;
+export type DiffLine = B.DiffLine_Serialize;
+export type HunkSelection = B.HunkSelection_Deserialize;
+export type { CommitResult, DiffSide, LineAction, RepoChanged, StashAction } from "../bindings";
+
+export interface RunOptions<T> {
+  /** The operation moves refs, so the graph and branch list reload. */
+  refs?: boolean;
+  /** Toast shown on success. */
+  success?: (result: T) => string | { text: string; detail?: string };
+}
+
+/** Runs a repository write, reporting failures as toasts and refreshing afterwards. */
+export type Run = <T>(
+  label: string,
+  fn: () => Promise<T>,
+  opts?: RunOptions<T>,
+) => Promise<T | undefined>;

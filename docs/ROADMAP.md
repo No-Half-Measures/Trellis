@@ -34,12 +34,15 @@ are rough. Each phase ends with a usable build and a tagged pre-release.
 
 ## Phase 2 — Working tree & commit (3–4 weeks)
 
-- Move line diffs into Rust (hunks), needed for partial staging
-- Watcher + status (porcelain v2), WIP row in graph
-- Stage/unstage file, hunk, line; discard; add to .gitignore
-- Commit editor (summary/body guides, amend, sign-off); hooks output shown
-- Stash: create (incl. untracked/partial), apply, pop, drop
-- Op queue (single writer) and progress/error toasts
+- [x] Working-tree diffs as hunks from Rust, needed for partial staging
+- [x] Watcher + status (porcelain v2), WIP row in graph
+- [x] Stage/unstage file, hunk, line; discard; add to .gitignore
+- [x] Commit editor (summary/body guides, amend, sign-off); hooks output
+      shown
+- [x] Stash: create (all, or one file), apply, pop, drop
+- [x] Single writer (per-session lock) and error toasts
+- [ ] Intraline (word) highlighting and syntax colors in the staging view
+- [ ] Commit diffs still computed by CodeMirror; move to Rust hunks too
 
 **Exit:** a full day of local-only work without the CLI.
 

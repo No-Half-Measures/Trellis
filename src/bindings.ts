@@ -2,6 +2,7 @@
 
 import { invoke as __TAURI_INVOKE, Channel } from "@tauri-apps/api/core";
 import type { InvokeOptions } from "@tauri-apps/api/core";
+import * as __TAURI_EVENT from "@tauri-apps/api/event";
 
 /** Commands */
 export const commands = {
@@ -24,6 +25,22 @@ export const commands = {
 	fileAt: (sessionId: number, oid: string, path: string, options?: InvokeOptions) => __TAURI_INVOKE<BlobContent>("file_at", { sessionId, oid, path }, options),
 	fileHistory: (sessionId: number, oid: string, path: string, options?: InvokeOptions) => __TAURI_INVOKE<FileHistoryEntry_Serialize[]>("file_history", { sessionId, oid, path }, options),
 	blame: (sessionId: number, oid: string, path: string, options?: InvokeOptions) => __TAURI_INVOKE<Blame>("blame", { sessionId, oid, path }, options),
+	status: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<WorkingStatus_Serialize>("status", { sessionId }, options),
+	workingDiff: (sessionId: number, side: DiffSide, path: string, oldPath: string | null, options?: InvokeOptions) => __TAURI_INVOKE<WorkingDiff_Serialize>("working_diff", { sessionId, side, path, oldPath }, options),
+	applyLines: (sessionId: number, path: string, oldPath: string | null, action: LineAction, selection: HunkSelection_Deserialize[], diffId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("apply_lines", { sessionId, path, oldPath, action, selection, diffId }, options),
+	stageFiles: (sessionId: number, paths: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("stage_files", { sessionId, paths }, options),
+	unstageFiles: (sessionId: number, paths: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("unstage_files", { sessionId, paths }, options),
+	discardFiles: (sessionId: number, files: StatusFile_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<null>("discard_files", { sessionId, files }, options),
+	ignorePath: (sessionId: number, pattern: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("ignore_path", { sessionId, pattern }, options),
+	createCommit: (sessionId: number, message: string, options: CommitOptions_Deserialize, _options?: InvokeOptions) => __TAURI_INVOKE<CommitResult>("create_commit", { sessionId, message, options }, _options),
+	headMessage: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("head_message", { sessionId }, options),
+	stashPush: (sessionId: number, options: StashOptions_Deserialize, _options?: InvokeOptions) => __TAURI_INVOKE<null>("stash_push", { sessionId, options }, _options),
+	stashAction: (sessionId: number, index: number, oid: string, action: StashAction, options?: InvokeOptions) => __TAURI_INVOKE<null>("stash_action", { sessionId, index, oid, action }, options),
+};
+
+/** Events */
+export const events = {
+	repoChanged: makeEvent<RepoChanged, RepoChanged>("repo-changed"),
 };
 
 /* Types */
@@ -84,7 +101,54 @@ export type CommitDetails_Serialize = {
 	files: FileChange_Serialize[],
 };
 
-export type ErrorKind = "gitNotFound" | "gitTooOld" | "notARepo" | "command" | "internal";
+export type CommitOptions = CommitOptions_Serialize | CommitOptions_Deserialize;
+
+export type CommitOptions_Deserialize = {
+	amend?: boolean,
+	signoff?: boolean,
+};
+
+export type CommitOptions_Serialize = {
+	amend: boolean,
+	signoff: boolean,
+};
+
+export type CommitResult = {
+	oid: string,
+	/**  Output from git and any hooks. */
+	output: string,
+};
+
+export type DiffLine = DiffLine_Serialize | DiffLine_Deserialize;
+
+export type DiffLine_Deserialize = {
+	kind: LineKind,
+	oldLine?: number | null,
+	newLine?: number | null,
+	text: string,
+	/**  The line has no trailing newline (`\ No newline at end of file`). */
+	noNewline: boolean,
+};
+
+export type DiffLine_Serialize = {
+	kind: LineKind,
+	oldLine: number | null,
+	newLine: number | null,
+	text: string,
+	/**  The line has no trailing newline (`\ No newline at end of file`). */
+	noNewline: boolean,
+};
+
+/**  Which side of the index a diff compares. */
+export type DiffSide = 
+/**  Working tree vs. index (`git diff`). */
+"unstaged" | 
+/**  Index vs. HEAD (`git diff --cached`). */
+"staged";
+
+export type ErrorKind = "gitNotFound" | "gitTooOld" | "notARepo" | "command" | 
+/**  The data the action was based on changed; refresh and retry. */
+"stale" | "internal";
 
 export type FileChange = FileChange_Serialize | FileChange_Deserialize;
 
@@ -132,6 +196,8 @@ export type FileHistoryEntry_Serialize = {
 	oldPath: string | null,
 	status: ChangeStatus,
 };
+
+export type FileStatus = "added" | "modified" | "deleted" | "renamed" | "copied" | "typeChanged" | "untracked" | "conflicted";
 
 export type GitInfo = {
 	version: string,
@@ -219,6 +285,35 @@ export type HeadInfo_Serialize = {
 	summary: string | null,
 };
 
+export type Hunk = Hunk_Serialize | Hunk_Deserialize;
+
+/**  Lines chosen in one hunk. `lines: None` selects the whole hunk. */
+export type HunkSelection = HunkSelection_Serialize | HunkSelection_Deserialize;
+
+/**  Lines chosen in one hunk. `lines: None` selects the whole hunk. */
+export type HunkSelection_Deserialize = {
+	hunk: number,
+	lines?: number[] | null,
+};
+
+/**  Lines chosen in one hunk. `lines: None` selects the whole hunk. */
+export type HunkSelection_Serialize = {
+	hunk: number,
+	lines: number[] | null,
+};
+
+export type Hunk_Deserialize = {
+	/**  The `@@ … @@` line. */
+	header: string,
+	lines: DiffLine_Deserialize[],
+};
+
+export type Hunk_Serialize = {
+	/**  The `@@ … @@` line. */
+	header: string,
+	lines: DiffLine_Serialize[],
+};
+
 /**  Error shape sent to the frontend for every failed command. */
 export type IpcError = IpcError_Serialize | IpcError_Deserialize;
 
@@ -237,6 +332,17 @@ export type IpcError_Serialize = {
 	/**  Git's stderr, when a git subprocess failed. */
 	stderr: string | null,
 };
+
+/**  What to do with the selected lines. */
+export type LineAction = 
+/**  Unstaged → index. */
+"stage" | 
+/**  Index → back to unstaged. */
+"unstage" | 
+/**  Remove unstaged changes from the working tree. */
+"discard";
+
+export type LineKind = "context" | "added" | "removed";
 
 export type OpenedRepo = OpenedRepo_Serialize | OpenedRepo_Deserialize;
 
@@ -307,6 +413,15 @@ export type RefList_Serialize = {
 	stashes: StashRef[],
 };
 
+/**  Something outside the app (or a write by it) changed the repository. */
+export type RepoChanged = {
+	sessionId: number,
+	/**  Refs, HEAD or stashes moved: reload refs and the graph. */
+	refs: boolean,
+	/**  The working tree or index changed: reload status. */
+	worktree: boolean,
+};
+
 export type RepoSummary = RepoSummary_Serialize | RepoSummary_Deserialize;
 
 export type RepoSummary_Deserialize = {
@@ -332,6 +447,24 @@ export type Signature = {
 	time: number,
 };
 
+export type StashAction = "apply" | "pop" | "drop";
+
+export type StashOptions = StashOptions_Serialize | StashOptions_Deserialize;
+
+export type StashOptions_Deserialize = {
+	message?: string | null,
+	includeUntracked?: boolean,
+	/**  Stash only these paths; empty stashes everything. */
+	paths?: string[],
+};
+
+export type StashOptions_Serialize = {
+	message: string | null,
+	includeUntracked: boolean,
+	/**  Stash only these paths; empty stashes everything. */
+	paths: string[],
+};
+
 export type StashRef = {
 	index: number,
 	message: string,
@@ -339,3 +472,99 @@ export type StashRef = {
 	/**  The commit the stash was made on. */
 	base: string,
 };
+
+export type StatusFile = StatusFile_Serialize | StatusFile_Deserialize;
+
+export type StatusFile_Deserialize = {
+	path: string,
+	/**  Source path of a rename or copy. */
+	oldPath?: string | null,
+	status: FileStatus,
+};
+
+export type StatusFile_Serialize = {
+	path: string,
+	/**  Source path of a rename or copy. */
+	oldPath: string | null,
+	status: FileStatus,
+};
+
+export type WorkingDiff = WorkingDiff_Serialize | WorkingDiff_Deserialize;
+
+export type WorkingDiff_Deserialize = {
+	/**  Identifies this exact diff; line operations are refused if it changed. */
+	diffId: string,
+	binary: boolean,
+	/**  Set when the diff is too large to show line by line. */
+	tooLarge: boolean,
+	/**  The file is untracked (shown as all-added). */
+	untracked: boolean,
+	hunks: Hunk_Deserialize[],
+};
+
+export type WorkingDiff_Serialize = {
+	/**  Identifies this exact diff; line operations are refused if it changed. */
+	diffId: string,
+	binary: boolean,
+	/**  Set when the diff is too large to show line by line. */
+	tooLarge: boolean,
+	/**  The file is untracked (shown as all-added). */
+	untracked: boolean,
+	hunks: Hunk_Serialize[],
+};
+
+export type WorkingStatus = WorkingStatus_Serialize | WorkingStatus_Deserialize;
+
+export type WorkingStatus_Deserialize = {
+	/**  Checked-out branch; `None` when detached. */
+	branch?: string | null,
+	upstream?: string | null,
+	ahead: number,
+	behind: number,
+	/**  Changes in the index relative to HEAD. */
+	staged: StatusFile_Deserialize[],
+	/**  Changes in the working tree relative to the index, plus untracked files. */
+	unstaged: StatusFile_Deserialize[],
+	/**  Paths with unresolved merge conflicts. */
+	conflicted: StatusFile_Deserialize[],
+};
+
+export type WorkingStatus_Serialize = {
+	/**  Checked-out branch; `None` when detached. */
+	branch: string | null,
+	upstream: string | null,
+	ahead: number,
+	behind: number,
+	/**  Changes in the index relative to HEAD. */
+	staged: StatusFile_Serialize[],
+	/**  Changes in the working tree relative to the index, plus untracked files. */
+	unstaged: StatusFile_Serialize[],
+	/**  Paths with unresolved merge conflicts. */
+	conflicted: StatusFile_Serialize[],
+};
+
+/* Tauri Specta runtime */
+type EventEmit<T> = [T] extends [null] ? () => Promise<void> : (payload: T) => Promise<void>;
+
+type EventEmitTo<T> = [T] extends [null] ? (target: __TAURI_EVENT.EventTarget | string) => Promise<void> : (target: __TAURI_EVENT.EventTarget | string, payload: T) => Promise<void>;
+
+function makeEvent<TListen, TEmit = TListen>(name: string, serialize?: (payload: TEmit) => unknown, deserialize?: (payload: any) => TListen) {
+    const mapEvent = (cb: __TAURI_EVENT.EventCallback<TListen>) => (event: __TAURI_EVENT.Event<any>) => cb({ ...event, payload: deserialize ? deserialize(event.payload) : event.payload });
+    const mapPayload = (payload: TEmit) => serialize ? serialize(payload) : payload;
+
+    const base = {
+        listen: (cb: __TAURI_EVENT.EventCallback<TListen>) => __TAURI_EVENT.listen(name, mapEvent(cb)),
+        once: (cb: __TAURI_EVENT.EventCallback<TListen>) => __TAURI_EVENT.once(name, mapEvent(cb)),
+        emit: ((payload: TEmit) => __TAURI_EVENT.emit(name, mapPayload(payload)) as unknown) as EventEmit<TEmit>,
+        emitTo: ((to: __TAURI_EVENT.EventTarget | string, payload: TEmit) => __TAURI_EVENT.emitTo(to, name, mapPayload(payload)) as unknown) as EventEmitTo<TEmit>
+    };
+
+    const fn = (target: import("@tauri-apps/api/webview").Webview | import("@tauri-apps/api/window").Window) => ({
+        listen: (cb: __TAURI_EVENT.EventCallback<TListen>) => target.listen(name, mapEvent(cb)),
+        once: (cb: __TAURI_EVENT.EventCallback<TListen>) => target.once(name, mapEvent(cb)),
+        emit: ((payload: TEmit) => target.emit(name, mapPayload(payload)) as unknown) as EventEmit<TEmit>,
+        emitTo: ((to: __TAURI_EVENT.EventTarget | string, payload: TEmit) => target.emitTo(to, name, mapPayload(payload)) as unknown) as EventEmitTo<TEmit>
+    });
+
+    return Object.assign(fn, base);
+}

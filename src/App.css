@@ -788,6 +788,32 @@ pre.error {
   text-align: left;
 }
 
+.line-stats {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+  margin-left: 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.file-list .line-stats {
+  margin-left: 0;
+}
+
+.line-stats .added {
+  color: var(--added);
+}
+
+.line-stats .removed {
+  color: var(--deleted);
+}
+
+.file-list li:hover .line-stats {
+  display: none;
+}
+
 .file-actions {
   display: none;
   gap: 4px;

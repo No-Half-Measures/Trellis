@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use crate::branch::{self, CheckoutTarget};
 use crate::cli::{Cancel, Git, Progress};
-use crate::commit::{self, BlobContent, CommitDetails, FileDiff};
+use crate::commit::{self, BlobContent, CommitDetails, CommitStats, FileDiff};
 use crate::error::{Error, Result};
 use crate::history::{CommitGraph, GraphOptions, GraphRow, GraphSummary};
 use crate::log::{self, Blame, FileHistoryEntry};
@@ -103,6 +103,10 @@ impl Session {
 
     pub fn commit_details(&self, oid: &str) -> Result<CommitDetails> {
         commit::commit_details(&self.repo(), oid)
+    }
+
+    pub fn commit_stats(&self, oid: &str) -> Result<CommitStats> {
+        commit::commit_stats(&self.git, &self.dir, &self.repo(), oid)
     }
 
     pub fn file_diff(&self, oid: &str, path: &str, old_path: Option<&str>) -> Result<FileDiff> {

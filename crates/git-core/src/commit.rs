@@ -189,6 +189,99 @@ pub(crate) fn commit_details(repo: &gix::Repository, oid: &str) -> Result<Commit
     })
 }
 
+/// Lines added and removed by a commit, against its first parent.
+#[derive(Debug, Clone, Default, Serialize, specta::Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitStats {
+    pub added: u32,
+    pub removed: u32,
+    pub files: Vec<FileStat>,
+}
+
+#[derive(Debug, Clone, Serialize, specta::Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FileStat {
+    pub path: String,
+    /// `None` for binary files.
+    pub added: Option<u32>,
+    pub removed: Option<u32>,
+}
+
+/// Line counts for commit `oid`. Computed with git rather than in
+/// [`commit_details`] so that large commits do not delay the file list.
+pub(crate) fn commit_stats(
+    git: &Git,
+    dir: &Path,
+    repo: &gix::Repository,
+    oid: &str,
+) -> Result<CommitStats> {
+    let commit = repo.find_commit(parse_oid(oid)?).map_err(Error::gix)?;
+    let oid = commit.id.to_string();
+    let out = match commit.parent_ids().next() {
+        Some(parent) => {
+            let parent = parent.to_string();
+            git.run(
+                dir,
+                [
+                    "diff",
+                    "--numstat",
+                    "-z",
+                    "-M",
+                    "--no-ext-diff",
+                    parent.as_str(),
+                    oid.as_str(),
+                    "--",
+                ],
+            )?
+        }
+        None => git.run(
+            dir,
+            [
+                "diff-tree",
+                "--root",
+                "-r",
+                "--numstat",
+                "-z",
+                "-M",
+                "--no-commit-id",
+                oid.as_str(),
+            ],
+        )?,
+    };
+    Ok(parse_numstat(&out.stdout))
+}
+
+/// Parses `--numstat -z`: `added\tremoved\tpath\0`, or for a rename
+/// `added\tremoved\t\0old\0new\0`; binary files count as `-`.
+fn parse_numstat(data: &[u8]) -> CommitStats {
+    let text = String::from_utf8_lossy(data);
+    let mut fields = text.split('\0');
+    let mut stats = CommitStats::default();
+    while let Some(record) = fields.next() {
+        let mut parts = record.splitn(3, '\t');
+        let (Some(added), Some(removed), Some(path)) = (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let path = if path.is_empty() {
+            fields.next();
+            fields.next().unwrap_or_default()
+        } else {
+            path
+        };
+        let added = added.parse::<u32>().ok();
+        let removed = removed.parse::<u32>().ok();
+        stats.added = stats.added.saturating_add(added.unwrap_or(0));
+        stats.removed = stats.removed.saturating_add(removed.unwrap_or(0));
+        stats.files.push(FileStat {
+            path: path.to_owned(),
+            added,
+            removed,
+        });
+    }
+    stats
+}
+
 /// Contents of `path` in commit `oid` and of `old_path` (or `path`) in its first parent.
 pub(crate) fn file_diff(
     src: &BlobSource<'_>,
@@ -266,5 +359,21 @@ fn classify(path: &str, data: &[u8]) -> BlobContent {
     }
     BlobContent::Text {
         text: String::from_utf8_lossy(data).into_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_numstat() {
+        let out = b"3\t1\ta.txt\0-\t-\timg.png\x000\t2\t\0old name.txt\0new name.txt\0";
+        let st = parse_numstat(out);
+        assert_eq!((st.added, st.removed), (3, 3));
+        let paths: Vec<_> = st.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["a.txt", "img.png", "new name.txt"]);
+        assert_eq!(st.files[1].added, None);
+        assert_eq!(parse_numstat(b""), CommitStats::default());
     }
 }

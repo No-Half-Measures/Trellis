@@ -11,10 +11,10 @@ use askpass::{AskpassClosed, AskpassEvent, AskpassPrompt, AskpassServer};
 use error::IpcError;
 use git_core::{
     Blame, BlobContent, Cancel, CheckoutTarget, CommitDetails, CommitOptions, CommitResult,
-    DiffSide, FileDiff, FileHistoryEntry, Git, GraphOptions, GraphRow, GraphSummary, HunkSelection,
-    LineAction, MergeMode, OpControl, OpOutcome, OpState, Progress, PullMode, PushOptions, RefList,
-    Remote, RepoSummary, RepoWatcher, ResetMode, Session, StashAction, StashOptions, StatusFile,
-    WorkingDiff, WorkingStatus,
+    CommitStats, DiffSide, FileDiff, FileHistoryEntry, Git, GraphOptions, GraphRow, GraphSummary,
+    HunkSelection, LineAction, MergeMode, OpControl, OpOutcome, OpState, Progress, PullMode,
+    PushOptions, RefList, Remote, RepoSummary, RepoWatcher, ResetMode, Session, StashAction,
+    StashOptions, StatusFile, WorkingDiff, WorkingStatus,
 };
 use serde::Serialize;
 use settings::{RecentRepo, Settings};
@@ -321,6 +321,8 @@ session_command!(row_of(oid: String) -> Option<u32>, |s| s.row_of(&oid));
 session_command!(search(query: String) -> Vec<u32>, |s| s.search(&query));
 session_command!(commit_details(oid: String) -> CommitDetails, |s| s
     .commit_details(&oid));
+session_command!(commit_stats(oid: String) -> CommitStats, |s| s
+    .commit_stats(&oid));
 session_command!(
     file_diff(oid: String, path: String, old_path: Option<String>) -> FileDiff,
     |s| s.file_diff(&oid, &path, old_path.as_deref())
@@ -423,6 +425,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             row_of,
             search,
             commit_details,
+            commit_stats,
             file_diff,
             file_at,
             file_history,

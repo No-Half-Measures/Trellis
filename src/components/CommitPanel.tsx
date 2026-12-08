@@ -1,6 +1,6 @@
 import { commands } from "../bindings";
 import { fullDate, initials, personColor, relativeTime, shortOid, splitPath } from "../lib/format";
-import type { CommitDetails, FileChange } from "../lib/types";
+import type { CommitDetails, CommitStats, FileChange, FileStat } from "../lib/types";
 import { useAsync } from "../lib/useAsync";
 
 export type FileMode = "diff" | "file" | "history" | "blame";
@@ -25,6 +25,11 @@ export function CommitPanel({ sessionId, oid, onSelectOid, onOpenFile, openPath 
   const { data, error, loading } = useAsync<CommitDetails>(`${sessionId}:${oid}`, () =>
     commands.commitDetails(sessionId, oid),
   );
+  // Loaded separately: counting lines can take a while on large commits.
+  const stats = useAsync<CommitStats>(`${sessionId}:${oid}:stats`, () =>
+    commands.commitStats(sessionId, oid),
+  );
+  const fileStats = new Map(stats.data?.files.map((f) => [f.path, f]));
 
   if (error) return <p className="error">{error}</p>;
   if (loading || !data) return <p className="hint">Loading…</p>;
@@ -81,6 +86,15 @@ export function CommitPanel({ sessionId, oid, onSelectOid, onOpenFile, openPath 
       <h4 className="files-title">
         {data.files.length} changed file{data.files.length === 1 ? "" : "s"}
         {data.parents.length > 1 && <span className="muted"> (vs. first parent)</span>}
+        {stats.data && (
+          <span
+            className="line-stats"
+            title={`${stats.data.added} line${stats.data.added === 1 ? "" : "s"} added, ${stats.data.removed} removed`}
+          >
+            <span className="added">+{stats.data.added}</span>
+            <span className="removed">−{stats.data.removed}</span>
+          </span>
+        )}
       </h4>
       <ul className="file-list">
         {data.files.map((file) => {
@@ -101,6 +115,7 @@ export function CommitPanel({ sessionId, oid, onSelectOid, onOpenFile, openPath 
                   {name}
                 </bdi>
               </span>
+              <FileLineStats stat={fileStats.get(file.path)} />
               <span className="file-actions">
                 <button
                   onClick={(e) => {
@@ -126,5 +141,17 @@ export function CommitPanel({ sessionId, oid, onSelectOid, onOpenFile, openPath 
         })}
       </ul>
     </div>
+  );
+}
+
+function FileLineStats({ stat }: { stat: FileStat | undefined }) {
+  if (!stat) return null;
+  if (stat.added === null || stat.removed === null)
+    return <span className="line-stats muted">binary</span>;
+  return (
+    <span className="line-stats">
+      {stat.added > 0 && <span className="added">+{stat.added}</span>}
+      {stat.removed > 0 && <span className="removed">−{stat.removed}</span>}
+    </span>
   );
 }

@@ -191,6 +191,38 @@ fn commit_details_and_diffs() {
 }
 
 #[test]
+fn commit_stats_count_lines() {
+    let f = Fixture::history();
+    let s = f.session();
+
+    // c2 appends one line to a.txt.
+    let c2 = f.run(&["rev-parse", "main~1"]);
+    let st = s.commit_stats(&c2).unwrap();
+    assert_eq!((st.added, st.removed), (1, 0));
+    assert_eq!(st.files[0].path, "a.txt");
+
+    // A pure rename is reported under its new path with no line changes.
+    let f2 = f.run(&["rev-parse", "feature"]);
+    let st = s.commit_stats(&f2).unwrap();
+    assert_eq!(st.files.len(), 1);
+    assert_eq!(st.files[0].path, "c.txt");
+    assert_eq!((st.added, st.removed), (0, 0));
+
+    let root = f.run(&["rev-list", "--max-parents=0", "HEAD"]);
+    let st = s.commit_stats(&root).unwrap();
+    assert_eq!((st.added, st.removed), (1, 0));
+
+    std::fs::write(f.path().join("x.bin"), [0u8, 1, 2]).unwrap();
+    std::fs::write(f.path().join("a.txt"), "one\n").unwrap();
+    f.run(&["add", "-A"]);
+    f.run(&["commit", "-q", "-m", "bin"]);
+    let st = s.commit_stats(&f.run(&["rev-parse", "HEAD"])).unwrap();
+    assert_eq!((st.added, st.removed), (0, 1));
+    let bin = st.files.iter().find(|f| f.path == "x.bin").unwrap();
+    assert_eq!((bin.added, bin.removed), (None, None));
+}
+
+#[test]
 fn binary_and_image_blobs() {
     let f = Fixture::new();
     std::fs::write(f.path().join("x.bin"), [0u8, 1, 2]).unwrap();

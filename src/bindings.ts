@@ -21,6 +21,7 @@ export const commands = {
 	rowOf: (sessionId: number, oid: string, options?: InvokeOptions) => __TAURI_INVOKE<number | null>("row_of", { sessionId, oid }, options),
 	search: (sessionId: number, query: string, options?: InvokeOptions) => __TAURI_INVOKE<number[]>("search", { sessionId, query }, options),
 	commitDetails: (sessionId: number, oid: string, options?: InvokeOptions) => __TAURI_INVOKE<CommitDetails_Serialize>("commit_details", { sessionId, oid }, options),
+	commitStats: (sessionId: number, oid: string, options?: InvokeOptions) => __TAURI_INVOKE<CommitStats_Serialize>("commit_stats", { sessionId, oid }, options),
 	fileDiff: (sessionId: number, oid: string, path: string, oldPath: string | null, options?: InvokeOptions) => __TAURI_INVOKE<FileDiff>("file_diff", { sessionId, oid, path, oldPath }, options),
 	fileAt: (sessionId: number, oid: string, path: string, options?: InvokeOptions) => __TAURI_INVOKE<BlobContent>("file_at", { sessionId, oid, path }, options),
 	fileHistory: (sessionId: number, oid: string, path: string, options?: InvokeOptions) => __TAURI_INVOKE<FileHistoryEntry_Serialize[]>("file_history", { sessionId, oid, path }, options),
@@ -186,6 +187,23 @@ export type CommitResult = {
 	output: string,
 };
 
+/**  Lines added and removed by a commit, against its first parent. */
+export type CommitStats = CommitStats_Serialize | CommitStats_Deserialize;
+
+/**  Lines added and removed by a commit, against its first parent. */
+export type CommitStats_Deserialize = {
+	added: number,
+	removed: number,
+	files: FileStat_Deserialize[],
+};
+
+/**  Lines added and removed by a commit, against its first parent. */
+export type CommitStats_Serialize = {
+	added: number,
+	removed: number,
+	files: FileStat_Serialize[],
+};
+
 export type DiffLine = DiffLine_Serialize | DiffLine_Deserialize;
 
 export type DiffLine_Deserialize = {
@@ -264,6 +282,22 @@ export type FileHistoryEntry_Serialize = {
 	path: string,
 	oldPath: string | null,
 	status: ChangeStatus,
+};
+
+export type FileStat = FileStat_Serialize | FileStat_Deserialize;
+
+export type FileStat_Deserialize = {
+	path: string,
+	/**  `None` for binary files. */
+	added?: number | null,
+	removed?: number | null,
+};
+
+export type FileStat_Serialize = {
+	path: string,
+	/**  `None` for binary files. */
+	added: number | null,
+	removed: number | null,
 };
 
 export type FileStatus = "added" | "modified" | "deleted" | "renamed" | "copied" | "typeChanged" | "untracked" | "conflicted";

@@ -1,0 +1,33 @@
+name: Bug report
+description: Something in Trellis does not work as expected
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened?
+      description: Include the steps to reproduce it.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Trellis version
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Git version
+      description: Output of `git --version`.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Windows version
+  - type: textarea
+    attributes:
+      label: Logs or screenshots
+      description: Remove tokens, passwords and private repository details first.

@@ -1,0 +1,17 @@
+name: Feature request
+description: Suggest a Git workflow Trellis should support
+labels: [enhancement]
+body:
+  - type: textarea
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Proposed solution
+  - type: textarea
+    attributes:
+      label: How do you do this today?
+      description: For example the git command, or how another client handles it.

@@ -8,10 +8,10 @@ are rough. Each phase ends with a usable build and a tagged pre-release.
 - [x] Tauri 2 + React + TS scaffold, Cargo workspace, `crates/git-core`
 - [x] `git` discovery and version check, safe CLI runner
 - [x] `open_repo` command end to end (gix) with fixture-repo tests
-- [ ] tauri-specta generated bindings
-- [ ] ESLint + Prettier, `cargo fmt`/clippy config
-- [ ] GitHub Actions CI (windows-latest)
-- [ ] CONTRIBUTING.md, issue templates
+- [x] tauri-specta generated bindings
+- [x] ESLint + Prettier, `cargo fmt`/clippy config
+- [x] GitHub Actions CI (windows-latest)
+- [x] CONTRIBUTING.md, issue templates
 
 **Exit:** CI green; opening a repo shows its branch and HEAD commit.
 

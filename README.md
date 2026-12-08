@@ -4,7 +4,7 @@ An open-source desktop Git client for Windows, with a visual commit graph,
 drag-and-drop branching, interactive rebase, a 3-way merge editor and
 GitHub/GitLab pull requests.
 
-Status: **Phase 0, scaffold.** See [docs/ROADMAP.md](docs/ROADMAP.md).
+Status: **Phase 0 complete; Phase 1 (read-only viewer) next.** See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 - [Product design](docs/DESIGN.md)
 - [Architecture](docs/ARCHITECTURE.md)
@@ -24,6 +24,8 @@ npm run build          # type-check and build the frontend
 
 Layout: `src/` is the React frontend, `src-tauri/` the Tauri shell, and
 `crates/git-core/` the Git engine.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the full check list.
 
 ## License
 

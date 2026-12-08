@@ -56,6 +56,13 @@ impl Git {
         self.version
     }
 
+    /// A `git` command in `cwd` with Trellis' standard environment.
+    pub(crate) fn command(&self, cwd: &Path) -> Command {
+        let mut cmd = base_command(&self.path);
+        cmd.current_dir(cwd);
+        cmd
+    }
+
     /// Runs git in `cwd` with `args` passed as argv (never via a shell).
     /// Callers must place user-supplied values after `--end-of-options` or `--`.
     pub fn run<I, S>(&self, cwd: &Path, args: I) -> Result<Output>

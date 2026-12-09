@@ -18,6 +18,9 @@ pub enum Error {
     },
     #[error("the file or stash changed since it was shown; refresh and try again")]
     Stale,
+    /// An action was refused; the message says why.
+    #[error("{0}")]
+    Refused(String),
     #[error("cancelled")]
     Cancelled,
     #[error("not a git repository: {}", .0.display())]

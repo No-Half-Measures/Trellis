@@ -18,6 +18,7 @@ mod repo;
 mod sequence;
 mod session;
 mod status;
+mod undo;
 mod watcher;
 mod worktree;
 
@@ -39,5 +40,6 @@ pub use repo::{HeadInfo, RepoSummary, open_repo};
 pub use sequence::{MergeMode, OpControl, OpKind, OpOutcome, OpState, ResetMode};
 pub use session::Session;
 pub use status::{FileStatus, StatusFile, WorkingStatus};
+pub use undo::{UndoEntry, UndoState};
 pub use watcher::{RepoChange, RepoWatcher};
 pub use worktree::{CommitOptions, CommitResult, StashAction, StashOptions};

@@ -219,29 +219,43 @@ search 110 ms. linux.git has not been measured yet.
 
 ## Undo / redo (operation log)
 
-Before every mutating op, the op queue records an **OpRecord**:
+Every undoable action runs through `Session::tracked`, which captures the
+repository state before and after it (`crates/git-core/src/undo.rs`):
 
-```rust
-struct OpRecord {
-    id: u64, label: String, at: SystemTime,
-    head_before: HeadState,             // symbolic ref or detached oid
-    refs_before: Vec<(RefName, Option<Oid>)>, // refs this op may touch
-    worktree_snapshot: Option<Oid>,     // `git stash create` before discard/reset --hard
-    refs_after: Vec<(RefName, Option<Oid>)>,
-}
-```
+- HEAD (branch name or detached oid) and every branch and tag, read with
+  gix. Only the refs that changed are stored.
+- For actions that rewrite files (discard, discard lines, hard reset,
+  stash): the index as a tree (`git write-tree`) and the working tree as a
+  tree, built by `git add --all` into a copy of the index, so untracked
+  files are included and the real index is untouched.
+- For stash actions: the entry pushed or dropped.
 
-- Undo restores `refs_before` with `git update-ref` and the HEAD state. For
-  ops that changed the work tree, it restores files with
-  `git checkout <snapshot> -- .` or `git stash apply <snapshot>`. Redo
-  replays `refs_after`.
-- Undo is refused (with an explanation) if a ref has moved since the op,
-  for example after an external commit.
-- Ops that cannot be undone (push, remote delete, tag push) are excluded and
-  confirmed up front.
-- The log is stored per repo in `.git/trellis/oplog.jsonl` and capped at 100
-  entries. Snapshot OIDs are pinned under `refs/trellis/undo/<id>` so GC
-  keeps them, and they are pruned with the log.
+Undo checks that the changed refs, HEAD and (when snapshotted) the files
+are still exactly as the action left them, and refuses with an explanation
+otherwise, so nothing done since (in the app or a terminal) is overwritten.
+It then moves the refs back in one `update-ref --stdin` transaction,
+switches branch or resets HEAD (`--soft` for commits, `--mixed`, or `--keep`
+for merges, rebases, picks and pulls), restores files from the snapshot,
+and drops or re-stores the stash entry. If git refuses part-way (say,
+`switch` would overwrite a local edit), refs already moved are put back.
+Redo is the same in the other direction.
+
+- Covered: commit and amend, checkout, branch create/rename/delete, tag
+  create/delete, reset, discard, stash push/apply/pop/drop, merge, rebase,
+  cherry-pick, revert and pull. One that stops on conflicts is recorded
+  when it finishes, or forgotten if it is aborted.
+- Not covered: fetch, push and remote changes (they affect other
+  machines, so they are confirmed up front), staging, upstream and remote
+  config. A rename undone this way leaves the branch's config under the
+  new name.
+- The log lives in `.git/trellis/oplog.json` (undo and redo stacks, at most
+  100 entries). Every object a record needs is pinned under
+  `refs/trellis/undo/<id>/<n>` so GC keeps it; pins go when the record is
+  dropped. A new action clears the redo stack.
+- UI: Undo/Redo toolbar buttons, `Ctrl+Z` / `Ctrl+Y` (or `Ctrl+Shift+Z`)
+  outside text fields, and an Undo button on the toast after each recorded
+  action. Discard, stash drop, branch delete and tag delete are no longer
+  confirmed, since they can be undone.
 
 ## Profiles
 

@@ -36,6 +36,7 @@ import type {
   RunOptions,
   StashAction,
   StashRef,
+  UndoState,
   WorkingStatus,
 } from "../lib/types";
 import { useAsync } from "../lib/useAsync";
@@ -80,6 +81,11 @@ interface Search {
   index: number;
 }
 
+/** Whether a key press belongs to a text field rather than the app. */
+const isEditable = (target: EventTarget | null) =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
+
 export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }) {
   const id = repo.sessionId;
   const [options, setOptions] = useState(DEFAULT_OPTIONS);
@@ -117,6 +123,11 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
     () => commands.opState(id),
     String(id),
   );
+  const undo = useAsync<UndoState>(
+    `${id}:${reload}:${workTick}`,
+    () => commands.undoState(id),
+    String(id),
+  );
   const conflicted =
     workFile !== null && (status.data?.conflicted.some((f) => f.path === workFile.path) ?? false);
   const changes = status.data
@@ -140,13 +151,22 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
   const run: Run = async <T,>(label: string, fn: () => Promise<T>, opts?: RunOptions<T>) => {
     setBusy(label);
     try {
+      const before = await commands.undoState(id).catch(() => null);
       const result = await fn();
       const done = opts?.success?.(result);
-      if (done) push({ kind: "info", ...(typeof done === "string" ? { text: done } : done) });
+      // Offer to undo an action that was just recorded (redo re-records with its old id).
+      const after = await commands.undoState(id).catch(() => null);
+      const recorded =
+        after?.undo && Number(after.undo.id) > Number(before?.undo?.id ?? 0) ? after.undo : null;
+      const action = recorded ? { label: "Undo", onClick: () => void step(false) } : undefined;
+      if (done)
+        push({ kind: "info", ...(typeof done === "string" ? { text: done } : done), action });
+      else if (recorded) push({ kind: "info", text: recorded.label, action });
       return result;
     } catch (err) {
       const e = err as Partial<IpcError_Serialize> | undefined;
-      if (e?.kind === "stale") push({ kind: "info", text: errorMessage(err) });
+      if (e?.kind === "stale" || e?.kind === "refused")
+        push({ kind: "info", text: errorMessage(err) });
       else if (e?.kind === "cancelled") push({ kind: "info", text: `${label} cancelled` });
       else
         push({
@@ -161,6 +181,16 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
       if (opts?.refs) setReload((r) => r + 1);
     }
   };
+
+  const step = (redo: boolean) =>
+    run(redo ? "Redo" : "Undo", () => (redo ? commands.redo(id) : commands.undo(id)), {
+      refs: true,
+      success: (label) => `${redo ? "Redid" : "Undid"}: ${label}`,
+    });
+  const stepRef = useRef(step);
+  useEffect(() => {
+    stepRef.current = step;
+  });
 
   const runNetwork: RunNetwork = (label, fn, opts) => {
     const opId = nextOpId();
@@ -192,15 +222,6 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
   }, [id, hasRemotes]);
 
   const stashAction = async (stash: StashRef, action: StashAction) => {
-    if (
-      action === "drop" &&
-      !(await confirm(`Drop stash@{${stash.index}} "${stash.message}"? This cannot be undone.`, {
-        title: "Drop stash",
-        kind: "warning",
-        okLabel: "Drop",
-      }))
-    )
-      return;
     const label = { apply: "Applying stash", pop: "Popping stash", drop: "Dropping stash" }[action];
     await run(label, () => commands.stashAction(id, stash.index, stash.oid, action), {
       refs: true,
@@ -342,6 +363,15 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
         e.preventDefault();
         searchInput.current?.focus();
         searchInput.current?.select();
+      } else if (
+        e.ctrlKey &&
+        !e.altKey &&
+        ["z", "y"].includes(e.key.toLowerCase()) &&
+        !isEditable(e.target)
+      ) {
+        e.preventDefault();
+        if (busyRef.current === null)
+          void stepRef.current(e.key.toLowerCase() === "y" || e.shiftKey);
       } else if (e.key === "Escape" && (file || workFile)) {
         setFile(null);
         setWorkFile(null);
@@ -370,6 +400,22 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
   return (
     <div className="repo" style={{ display: active ? undefined : "none" }}>
       <header className="toolbar">
+        <span className="toolbar-group">
+          <button
+            disabled={busy !== null || !undo.data?.undo}
+            title={undo.data?.undo ? `Undo: ${undo.data.undo.label} (Ctrl+Z)` : "Nothing to undo"}
+            onClick={() => void step(false)}
+          >
+            ↶ Undo
+          </button>
+          <button
+            disabled={busy !== null || !undo.data?.redo}
+            title={undo.data?.redo ? `Redo: ${undo.data.redo.label} (Ctrl+Y)` : "Nothing to redo"}
+            onClick={() => void step(true)}
+          >
+            ↷ Redo
+          </button>
+        </span>
         <button
           onClick={() => {
             setReload((r) => r + 1);

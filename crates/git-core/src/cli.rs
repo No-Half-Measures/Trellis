@@ -115,6 +115,24 @@ impl Git {
         Ok(out)
     }
 
+    /// Like [`Git::run_input`], with extra environment variables.
+    pub(crate) fn run_env(
+        &self,
+        cwd: &Path,
+        args: &[&str],
+        env: &[(&str, &OsStr)],
+        input: Option<&[u8]>,
+    ) -> Result<Output> {
+        let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+        let mut cmd = self.command(cwd);
+        cmd.envs(env.iter().copied());
+        let out = spawn_output(cmd, &args, input)?;
+        if !out.status.success() {
+            return Err(command_error(&args, &out));
+        }
+        Ok(out)
+    }
+
     /// Like [`Git::run`], but git's editors open in the app via the helper.
     /// Without a helper, git uses the editors configured in the repository.
     pub(crate) fn run_interactive(&self, cwd: &Path, args: &[&str]) -> Result<Output> {

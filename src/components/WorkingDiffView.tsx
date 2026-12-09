@@ -3,7 +3,7 @@ import { MouseEvent, useRef, useState } from "react";
 import { commands } from "../bindings";
 import type { DiffLine, HunkSelection, LineAction, Run, WorkingDiff } from "../lib/types";
 import { useAsync } from "../lib/useAsync";
-import { confirmDiscard, type WorkingFile } from "./WorkingPanel";
+import type { WorkingFile } from "./WorkingPanel";
 
 const ROW_H = 20;
 
@@ -73,9 +73,8 @@ export function WorkingDiffView({ sessionId, file, tick, busy, run, onSide, onCl
     setSel({ diffId: diff.diffId, keys, anchor: key });
   };
 
-  const apply = async (action: LineAction, selection: HunkSelection[], what: string) => {
+  const apply = async (action: LineAction, selection: HunkSelection[]) => {
     if (!diff) return;
-    if (action === "discard" && !(await confirmDiscard(what))) return;
     const label = { stage: "Staging", unstage: "Unstaging", discard: "Discarding" }[action];
     await run(label, () =>
       commands.applyLines(sessionId, path, oldPath, action, selection, diff.diffId),
@@ -89,7 +88,7 @@ export function WorkingDiffView({ sessionId, file, tick, busy, run, onSide, onCl
       byHunk.set(h, [...(byHunk.get(h) ?? []), i]);
     }
     const selection = [...byHunk].map(([hunk, lines]) => ({ hunk, lines }));
-    void apply(action, selection, `${selected.size} selected lines in ${path}`);
+    void apply(action, selection);
   };
 
   const fileActions =
@@ -98,7 +97,6 @@ export function WorkingDiffView({ sessionId, file, tick, busy, run, onSide, onCl
         <button
           disabled={busy}
           onClick={async () => {
-            if (!(await confirmDiscard(`changes to ${path}`))) return;
             const untracked = diff?.untracked ?? false;
             await run("Discarding", () =>
               commands.discardFiles(sessionId, [
@@ -216,19 +214,16 @@ export function WorkingDiffView({ sessionId, file, tick, busy, run, onSide, onCl
                         {side === "unstaged" ? (
                           <>
                             {lineActions && (
-                              <button
-                                disabled={busy}
-                                onClick={() => void apply("discard", all, `this hunk of ${path}`)}
-                              >
+                              <button disabled={busy} onClick={() => void apply("discard", all)}>
                                 Discard hunk
                               </button>
                             )}
-                            <button disabled={busy} onClick={() => void apply("stage", all, "")}>
+                            <button disabled={busy} onClick={() => void apply("stage", all)}>
                               Stage hunk
                             </button>
                           </>
                         ) : (
-                          <button disabled={busy} onClick={() => void apply("unstage", all, "")}>
+                          <button disabled={busy} onClick={() => void apply("unstage", all)}>
                             Unstage hunk
                           </button>
                         )}

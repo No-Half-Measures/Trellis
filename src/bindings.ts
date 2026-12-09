@@ -53,6 +53,9 @@ export const commands = {
 	conflictFile: (sessionId: number, path: string, options?: InvokeOptions) => __TAURI_INVOKE<ConflictFile_Serialize>("conflict_file", { sessionId, path }, options),
 	resolveConflict: (sessionId: number, path: string, resolution: Resolution, options?: InvokeOptions) => __TAURI_INVOKE<null>("resolve_conflict", { sessionId, path, resolution }, options),
 	mergeTool: (sessionId: number, path: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("merge_tool", { sessionId, path }, options),
+	undoState: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<UndoState_Serialize>("undo_state", { sessionId }, options),
+	undo: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<string>("undo", { sessionId }, options),
+	redo: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<string>("redo", { sessionId }, options),
 	/**  Cancels the network operation `op_id`, if it is still running. */
 	cancelOp: (opId: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("cancel_op", { opId }, options),
 	/**  Answers an `AskpassPrompt` or `EditRequest`; `None` cancels it. */
@@ -289,6 +292,8 @@ export type EditRequest = {
 export type ErrorKind = "gitNotFound" | "gitTooOld" | "notARepo" | "command" | 
 /**  The data the action was based on changed; refresh and retry. */
 "stale" | 
+/**  The action was refused; the message explains why. */
+"refused" | 
 /**  The user cancelled the operation. */
 "cancelled" | "internal";
 
@@ -772,6 +777,27 @@ export type StatusFile_Serialize = {
 	/**  Source path of a rename or copy. */
 	oldPath: string | null,
 	status: FileStatus,
+};
+
+export type UndoEntry = {
+	/**  Increases with each recorded action (a decimal number). */
+	id: string,
+	label: string,
+};
+
+/**  The actions undo and redo would reverse or repeat. */
+export type UndoState = UndoState_Serialize | UndoState_Deserialize;
+
+/**  The actions undo and redo would reverse or repeat. */
+export type UndoState_Deserialize = {
+	undo?: UndoEntry | null,
+	redo?: UndoEntry | null,
+};
+
+/**  The actions undo and redo would reverse or repeat. */
+export type UndoState_Serialize = {
+	undo: UndoEntry | null,
+	redo: UndoEntry | null,
 };
 
 export type Upstream = {

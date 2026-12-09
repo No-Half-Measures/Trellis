@@ -173,12 +173,6 @@ export function checkout(ctx: ActionContext, target: CheckoutTarget, label: stri
 
 /** Deletes a local branch, asking again before deleting unmerged work. */
 export async function deleteBranch(ctx: ActionContext, name: string) {
-  const ok = await confirm(`Delete branch ${name}?`, {
-    title: "Delete branch",
-    kind: "warning",
-    okLabel: "Delete",
-  });
-  if (!ok) return;
   await ctx.run(
     "Deleting branch",
     async () => {
@@ -187,7 +181,7 @@ export async function deleteBranch(ctx: ActionContext, name: string) {
       } catch (err) {
         if (!errorMessage(err).includes("not fully merged")) throw err;
         const force = await confirm(
-          `${name} is not fully merged. Commits only on this branch will no longer be reachable. Delete it anyway?`,
+          `${name} is not fully merged. Commits only on this branch will no longer be reachable from a branch. Delete it anyway? Undo brings it back.`,
           { title: "Delete unmerged branch", kind: "warning", okLabel: "Delete anyway" },
         );
         if (force) await commands.deleteBranch(ctx.sessionId, name, true);
@@ -198,14 +192,8 @@ export async function deleteBranch(ctx: ActionContext, name: string) {
   );
 }
 
-async function deleteTag(ctx: ActionContext, name: string) {
-  const ok = await confirm(`Delete tag ${name}? This only deletes the local tag.`, {
-    title: "Delete tag",
-    kind: "warning",
-    okLabel: "Delete",
-  });
-  if (ok)
-    await ctx.run("Deleting tag", () => commands.deleteTag(ctx.sessionId, name), { refs: true });
+function deleteTag(ctx: ActionContext, name: string) {
+  return ctx.run("Deleting tag", () => commands.deleteTag(ctx.sessionId, name), { refs: true });
 }
 
 async function pick(ctx: ActionContext, oid: string, revert: boolean) {

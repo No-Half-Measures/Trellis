@@ -1,4 +1,3 @@
-import { confirm } from "@tauri-apps/plugin-dialog";
 import { KeyboardEvent, useState } from "react";
 import { commands } from "../bindings";
 import { shortOid, splitPath } from "../lib/format";
@@ -37,14 +36,6 @@ interface Props {
 
 /** An anchored, glob-escaped .gitignore pattern for exactly `path`. */
 export const ignorePattern = (path: string) => "/" + path.replace(/[*?[\]\\]/g, "\\$&");
-
-export async function confirmDiscard(what: string) {
-  return confirm(`Discard ${what}? This cannot be undone.`, {
-    title: "Discard changes",
-    kind: "warning",
-    okLabel: "Discard",
-  });
-}
 
 export function WorkingPanel(props: Props) {
   const { sessionId, status, busy, run, open, onOpen, onCommitted } = props;
@@ -107,12 +98,8 @@ export function WorkingPanel(props: Props) {
   const stage = (paths: string[]) => run("Staging", () => commands.stageFiles(sessionId, paths));
   const unstage = (paths: string[]) =>
     run("Unstaging", () => commands.unstageFiles(sessionId, paths));
-  const discard = async (files: StatusFile[]) => {
-    const what =
-      files.length === 1 ? `changes to ${files[0].path}` : `${files.length} files' changes`;
-    if (!(await confirmDiscard(what))) return;
-    await run("Discarding", () => commands.discardFiles(sessionId, files));
-  };
+  const discard = (files: StatusFile[]) =>
+    run("Discarding", () => commands.discardFiles(sessionId, files));
 
   const fileRow = (f: StatusFile, side: DiffSide, actions: React.ReactNode) => {
     const [dir, name] = splitPath(f.path);

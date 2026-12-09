@@ -77,7 +77,7 @@ pub(crate) fn safe_join(dir: &Path, rel: &str) -> Result<std::path::PathBuf> {
     Ok(dir.join(rel))
 }
 
-fn remove_empty_parents(root: &Path, file: &Path) {
+pub(crate) fn remove_empty_parents(root: &Path, file: &Path) {
     let mut dir = file.parent();
     while let Some(d) = dir {
         if d == root || std::fs::remove_dir(d).is_err() {

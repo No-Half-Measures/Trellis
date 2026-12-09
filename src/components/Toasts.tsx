@@ -6,9 +6,13 @@ export interface Toast {
   text: string;
   /** Extra output, such as git's stderr or hook output. */
   detail?: string | null;
+  /** A button on the toast, such as Undo. */
+  action?: { label: string; onClick: () => void };
 }
 
 const INFO_MS = 4000;
+/** Long enough to reach a toast's button, such as Undo. */
+const ACTION_MS = 10000;
 let nextId = 1;
 
 export function useToasts() {
@@ -19,7 +23,7 @@ export function useToasts() {
       const id = nextId++;
       setToasts((t) => [...t.slice(-4), { ...toast, id }]);
       // Errors stay until dismissed so their output can be read.
-      if (toast.kind === "info") setTimeout(() => dismiss(id), INFO_MS);
+      if (toast.kind === "info") setTimeout(() => dismiss(id), toast.action ? ACTION_MS : INFO_MS);
     },
     [dismiss],
   );
@@ -40,6 +44,17 @@ export function Toasts({
         <div key={t.id} className={`toast ${t.kind}`}>
           <div className="toast-head">
             <span>{t.text}</span>
+            {t.action && (
+              <button
+                className="link"
+                onClick={() => {
+                  onDismiss(t.id);
+                  t.action?.onClick();
+                }}
+              >
+                {t.action.label}
+              </button>
+            )}
             <button className="link" onClick={() => onDismiss(t.id)} aria-label="Dismiss">
               ✕
             </button>

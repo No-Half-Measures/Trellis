@@ -1486,3 +1486,247 @@ mod remotes {
         assert!(matches!(err, Error::Cancelled));
     }
 }
+
+mod undo {
+    use super::Fixture;
+    use git_core::{
+        CheckoutTarget, Error, MergeMode, OpControl, ResetMode, StashAction, StashOptions,
+    };
+
+    fn head(f: &Fixture) -> String {
+        f.run(&["rev-parse", "HEAD"])
+    }
+
+    fn read(f: &Fixture, file: &str) -> Option<String> {
+        std::fs::read_to_string(f.path().join(file)).ok()
+    }
+
+    fn undo_label(s: &git_core::Session) -> Option<String> {
+        s.undo_state().undo.map(|e| e.label)
+    }
+
+    fn pins(f: &Fixture) -> usize {
+        f.run(&["for-each-ref", "refs/trellis/undo/"])
+            .lines()
+            .count()
+    }
+
+    #[test]
+    fn undo_and_redo_a_commit() {
+        let f = Fixture::new();
+        let c1 = f.commit("a.txt", "one\n", "c1");
+        let s = f.session();
+        assert_eq!(s.undo_state().undo, None);
+        f.write("a.txt", "two\n");
+        s.stage(&[]).unwrap();
+        let c2 = s.commit("second\n\nbody", &Default::default()).unwrap().oid;
+        assert_eq!(
+            undo_label(&s).as_deref(),
+            Some("Commit \u{201c}second\u{201d}")
+        );
+        assert!(pins(&f) > 0);
+
+        assert_eq!(s.undo().unwrap(), "Commit \u{201c}second\u{201d}");
+        assert_eq!(head(&f), c1);
+        // The commit's changes are staged again.
+        assert_eq!(f.run(&["diff", "--cached", "--name-only"]), "a.txt");
+        assert_eq!(s.undo_state().undo, None);
+        assert!(s.undo_state().redo.is_some());
+
+        s.redo().unwrap();
+        assert_eq!(head(&f), c2);
+        assert!(s.status().unwrap().is_clean());
+        assert!(matches!(s.redo(), Err(Error::Refused(_))));
+    }
+
+    #[test]
+    fn undo_is_refused_after_outside_changes() {
+        let f = Fixture::new();
+        f.commit("a.txt", "one\n", "c1");
+        let s = f.session();
+        f.write("a.txt", "two\n");
+        s.stage(&[]).unwrap();
+        s.commit("c2", &Default::default()).unwrap();
+        let c3 = f.commit("a.txt", "three\n", "c3 from the terminal");
+        let err = s.undo().unwrap_err();
+        assert!(
+            matches!(&err, Error::Refused(m) if m.contains("main has changed")),
+            "{err}"
+        );
+        assert_eq!(head(&f), c3);
+        assert!(s.undo_state().undo.is_some());
+    }
+
+    #[test]
+    fn undo_discard_restores_files_and_index() {
+        let f = Fixture::new();
+        f.commit("a.txt", "one\n", "c1");
+        f.commit("b.txt", "bee\n", "c2");
+        let s = f.session();
+        f.write("a.txt", "staged\n");
+        f.run(&["add", "a.txt"]);
+        f.write("a.txt", "unstaged\n");
+        std::fs::remove_file(f.path().join("b.txt")).unwrap();
+        std::fs::create_dir(f.path().join("dir")).unwrap();
+        f.write("dir/new.txt", "new\n");
+
+        let unstaged = s.status().unwrap().unstaged;
+        assert_eq!(unstaged.len(), 3);
+        s.discard(&unstaged).unwrap();
+        assert_eq!(read(&f, "a.txt").as_deref(), Some("staged\n"));
+        assert!(!f.path().join("dir").exists());
+
+        assert_eq!(s.undo().unwrap(), "Discard changes to 3 files");
+        assert_eq!(read(&f, "a.txt").as_deref(), Some("unstaged\n"));
+        assert_eq!(read(&f, "b.txt"), None);
+        assert_eq!(read(&f, "dir/new.txt").as_deref(), Some("new\n"));
+        assert_eq!(f.run(&["show", ":a.txt"]), "staged");
+
+        // Editing a restored file blocks redo rather than losing the edit.
+        f.write("a.txt", "edited\n");
+        assert!(matches!(s.redo(), Err(Error::Refused(_))));
+        f.write("a.txt", "unstaged\n");
+        s.redo().unwrap();
+        assert_eq!(read(&f, "a.txt").as_deref(), Some("staged\n"));
+        assert_eq!(read(&f, "b.txt").as_deref(), Some("bee\n"));
+        assert!(!f.path().join("dir").exists());
+    }
+
+    #[test]
+    fn undo_hard_reset_brings_back_commits_and_changes() {
+        let f = Fixture::new();
+        let c1 = f.commit("a.txt", "one\n", "c1");
+        let c2 = f.commit("a.txt", "two\n", "c2");
+        let s = f.session();
+        f.write("a.txt", "dirty\n");
+        s.reset(&c1, ResetMode::Hard).unwrap();
+        assert_eq!(read(&f, "a.txt").as_deref(), Some("one\n"));
+
+        s.undo().unwrap();
+        assert_eq!(head(&f), c2);
+        assert_eq!(read(&f, "a.txt").as_deref(), Some("dirty\n"));
+        s.redo().unwrap();
+        assert_eq!(head(&f), c1);
+        assert_eq!(read(&f, "a.txt").as_deref(), Some("one\n"));
+    }
+
+    #[test]
+    fn undo_branch_and_tag_actions() {
+        let f = Fixture::new();
+        let c1 = f.commit("a.txt", "one\n", "c1");
+        let s = f.session();
+        let branch = || f.run(&["branch", "--show-current"]);
+
+        s.create_branch("topic", &c1, true).unwrap();
+        s.undo().unwrap();
+        assert_eq!(branch(), "main");
+        assert!(f.run(&["branch", "--list", "topic"]).is_empty());
+        s.redo().unwrap();
+        assert_eq!(branch(), "topic");
+
+        s.rename_branch("topic", "renamed").unwrap();
+        assert_eq!(branch(), "renamed");
+        s.undo().unwrap();
+        assert_eq!(branch(), "topic");
+        assert!(f.run(&["branch", "--list", "renamed"]).is_empty());
+
+        s.checkout(&CheckoutTarget::Local {
+            name: "main".into(),
+        })
+        .unwrap();
+        s.delete_branch("topic", true).unwrap();
+        s.create_tag("v1", &c1, Some("release")).unwrap();
+        let tag = f.run(&["rev-parse", "refs/tags/v1"]);
+        s.delete_tag("v1").unwrap();
+        s.undo().unwrap();
+        assert_eq!(f.run(&["rev-parse", "refs/tags/v1"]), tag);
+        s.undo().unwrap();
+        assert!(f.run(&["tag", "--list"]).is_empty());
+        s.undo().unwrap();
+        assert_eq!(f.run(&["rev-parse", "topic"]), c1);
+        s.undo().unwrap();
+        assert_eq!(branch(), "topic");
+    }
+
+    #[test]
+    fn undo_stash_push_and_drop() {
+        let f = Fixture::new();
+        f.commit("a.txt", "one\n", "c1");
+        let s = f.session();
+        f.write("a.txt", "wip\n");
+        s.stash_push(&StashOptions::default()).unwrap();
+        let oid = f.run(&["rev-parse", "stash@{0}"]);
+        s.stash_action(0, &oid, StashAction::Drop).unwrap();
+        assert!(f.run(&["stash", "list"]).is_empty());
+
+        assert_eq!(s.undo().unwrap(), "Drop stash");
+        assert_eq!(f.run(&["rev-parse", "stash@{0}"]), oid);
+        assert_eq!(s.undo().unwrap(), "Stash changes");
+        assert!(f.run(&["stash", "list"]).is_empty());
+        assert_eq!(read(&f, "a.txt").as_deref(), Some("wip\n"));
+        s.redo().unwrap();
+        assert_eq!(f.run(&["rev-parse", "stash@{0}"]), oid);
+        assert_eq!(read(&f, "a.txt").as_deref(), Some("one\n"));
+    }
+
+    #[test]
+    fn a_merge_is_recorded_when_it_finishes() {
+        let f = Fixture::new();
+        let c1 = f.commit("a.txt", "one\n", "c1");
+        f.run(&["switch", "-q", "-c", "feat"]);
+        f.commit("a.txt", "feat\n", "f1");
+        f.run(&["switch", "-q", "main"]);
+        let c2 = f.commit("a.txt", "main\n", "c2");
+        let s = f.session();
+        let out = s.merge("refs/heads/feat", MergeMode::Default).unwrap();
+        assert!(out.conflicts);
+        assert_eq!(s.undo_state().undo, None);
+        assert!(matches!(s.undo(), Err(Error::Refused(_))));
+
+        f.write("a.txt", "both\n");
+        f.run(&["add", "a.txt"]);
+        let out = s.op_control(OpControl::Continue).unwrap();
+        assert!(!out.stopped);
+        assert_eq!(undo_label(&s).as_deref(), Some("Merge feat"));
+        s.undo().unwrap();
+        assert_eq!(head(&f), c2);
+        assert!(s.status().unwrap().is_clean());
+        assert_ne!(c1, c2);
+    }
+
+    #[test]
+    fn undo_that_git_blocks_can_be_retried() {
+        let f = Fixture::new();
+        f.commit("a.txt", "one\n", "c1");
+        f.run(&["switch", "-q", "-c", "feat"]);
+        f.commit("a.txt", "feat\n", "f1");
+        f.run(&["switch", "-q", "main"]);
+        let s = f.session();
+        s.checkout(&CheckoutTarget::Local {
+            name: "feat".into(),
+        })
+        .unwrap();
+        // Switching back would overwrite this edit, so git refuses.
+        f.write("a.txt", "local edit\n");
+        assert!(matches!(s.undo(), Err(Error::Command { .. })));
+        assert_eq!(f.run(&["branch", "--show-current"]), "feat");
+        f.run(&["checkout", "--", "a.txt"]);
+        s.undo().unwrap();
+        assert_eq!(f.run(&["branch", "--show-current"]), "main");
+    }
+
+    #[test]
+    fn a_new_action_clears_redo_and_unpins_it() {
+        let f = Fixture::new();
+        let c1 = f.commit("a.txt", "one\n", "c1");
+        let s = f.session();
+        s.create_branch("x", &c1, false).unwrap();
+        let one = pins(&f);
+        s.undo().unwrap();
+        s.create_branch("y", &c1, false).unwrap();
+        assert_eq!(s.undo_state().redo, None);
+        assert_eq!(pins(&f), one);
+        // Pins are not shown as branches or tags.
+        assert_eq!(s.refs().unwrap().local.len(), 2);
+    }
+}

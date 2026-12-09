@@ -13,7 +13,7 @@ use git_core::{
     CommitStats, ConflictFile, DiffSide, FileDiff, FileHistoryEntry, Git, GraphOptions, GraphRow,
     GraphSummary, HunkSelection, LineAction, MergeMode, OpControl, OpOutcome, OpState, Progress,
     PullMode, PushOptions, RefList, Remote, RepoSummary, RepoWatcher, ResetMode, Resolution,
-    Session, StashAction, StashOptions, StatusFile, WorkingDiff, WorkingStatus,
+    Session, StashAction, StashOptions, StatusFile, UndoState, WorkingDiff, WorkingStatus,
 };
 use helper::{AskpassPrompt, EditRequest, HelperClosed, HelperEvent, HelperServer};
 use serde::Serialize;
@@ -417,6 +417,9 @@ session_command!(
     |s| s.resolve_conflict(&path, &resolution)
 );
 session_command!(merge_tool(path: String) -> (), |s| s.merge_tool(&path));
+session_command!(undo_state() -> UndoState, |s| Ok::<_, git_core::Error>(s.undo_state()));
+session_command!(undo() -> String, |s| s.undo());
+session_command!(redo() -> String, |s| s.redo());
 
 fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
@@ -473,6 +476,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
             conflict_file,
             resolve_conflict,
             merge_tool,
+            undo_state,
+            undo,
+            redo,
             cancel_op,
             helper_reply,
             remotes,

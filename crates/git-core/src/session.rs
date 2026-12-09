@@ -14,6 +14,7 @@ use crate::remote::{self, PullMode, PushOptions, Remote};
 use crate::repo::{self, RepoSummary};
 use crate::sequence::{self, MergeMode, OpControl, OpOutcome, OpState, ResetMode};
 use crate::status::{self, StatusFile, WorkingStatus};
+use crate::undo::{self, Move, Scope, State, UndoState};
 use crate::watcher::{RepoChange, RepoWatcher};
 use crate::worktree::{self, CommitOptions, CommitResult, StashAction, StashOptions};
 
@@ -28,6 +29,9 @@ pub struct Session {
     graph: RwLock<Option<Arc<CommitGraph>>>,
     /// Held by every mutating operation so they run one at a time.
     write: Mutex<()>,
+    /// A merge, rebase, cherry-pick or revert that stopped part-way, recorded
+    /// for undo once it finishes.
+    pending: Mutex<Option<(String, State)>>,
 }
 
 impl Session {
@@ -44,6 +48,7 @@ impl Session {
             dir,
             graph: RwLock::new(None),
             write: Mutex::new(()),
+            pending: Mutex::new(None),
         };
         Ok((session, summary))
     }
@@ -134,6 +139,80 @@ impl Session {
         f()
     }
 
+    fn undo_log<T>(&self, f: impl FnOnce(&undo::Ctx) -> Result<T>) -> Result<T> {
+        let repo = self.repo();
+        let git_dir = self.git_dir();
+        f(&undo::Ctx {
+            git: &self.git,
+            repo: &repo,
+            dir: &self.dir,
+            git_dir: &git_dir,
+        })
+    }
+
+    /// Runs a mutating action and records it for undo.
+    fn tracked<T>(
+        &self,
+        label: impl Into<String>,
+        scope: Scope,
+        f: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        self.write(|| {
+            // An action whose state cannot be captured (say, mid-conflict)
+            // still runs; it just cannot be undone.
+            let before = self.undo_log(|c| c.capture(scope)).ok();
+            let out = f()?;
+            if let Some(before) = before {
+                self.record(label.into(), scope, before);
+            }
+            Ok(out)
+        })
+    }
+
+    /// Like [`Session::tracked`] for actions that can stop part-way, which
+    /// are recorded when they finish.
+    fn tracked_op(
+        &self,
+        label: impl Into<String>,
+        f: impl FnOnce() -> Result<OpOutcome>,
+    ) -> Result<OpOutcome> {
+        self.write(|| {
+            let before = self.undo_log(|c| c.capture(Scope::REFS)).ok();
+            let out = f()?;
+            if let Some(before) = before {
+                if out.stopped {
+                    *self.pending.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some((label.into(), before));
+                } else {
+                    self.record(label.into(), Scope::REFS, before);
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    fn record(&self, label: String, scope: Scope, before: State) {
+        // Failing to log must not fail an action that already happened.
+        let _ = self.undo_log(|c| {
+            let after = c.capture(scope)?;
+            c.record(label, scope.mov, before, after)
+        });
+    }
+
+    pub fn undo_state(&self) -> UndoState {
+        self.undo_log(|c| Ok(c.state())).unwrap_or_default()
+    }
+
+    /// Undoes the latest recorded action and returns its label.
+    pub fn undo(&self) -> Result<String> {
+        self.write(|| self.undo_log(|c| c.step(false)))
+    }
+
+    /// Repeats the latest undone action and returns its label.
+    pub fn redo(&self) -> Result<String> {
+        self.write(|| self.undo_log(|c| c.step(true)))
+    }
+
     pub fn watch(&self, on_change: impl Fn(RepoChange) + Send + 'static) -> Result<RepoWatcher> {
         RepoWatcher::start(self.repo.clone(), on_change)
     }
@@ -159,11 +238,16 @@ impl Session {
         selection: &[HunkSelection],
         diff_id: &str,
     ) -> Result<()> {
-        self.write(|| {
+        let apply = || {
             patch::apply_lines(
                 &self.git, &self.dir, path, old_path, action, selection, diff_id,
             )
-        })
+        };
+        if action == LineAction::Discard {
+            self.tracked(format!("Discard lines in {path}"), Scope::FILES, apply)
+        } else {
+            self.write(apply)
+        }
     }
 
     /// Stages `paths`, or everything when empty.
@@ -177,7 +261,13 @@ impl Session {
     }
 
     pub fn discard(&self, files: &[StatusFile]) -> Result<()> {
-        self.write(|| worktree::discard_files(&self.git, &self.dir, files))
+        let label = match files {
+            [f] => format!("Discard changes to {}", f.path),
+            _ => format!("Discard changes to {} files", files.len()),
+        };
+        self.tracked(label, Scope::FILES, || {
+            worktree::discard_files(&self.git, &self.dir, files)
+        })
     }
 
     pub fn ignore(&self, pattern: &str) -> Result<()> {
@@ -185,7 +275,22 @@ impl Session {
     }
 
     pub fn commit(&self, message: &str, opts: &CommitOptions) -> Result<CommitResult> {
-        self.write(|| worktree::commit(&self.git, &self.dir, message, opts))
+        let label = if opts.amend {
+            "Amend commit".to_owned()
+        } else {
+            let subject: String = message
+                .trim()
+                .lines()
+                .next()
+                .unwrap_or("")
+                .chars()
+                .take(50)
+                .collect();
+            format!("Commit \u{201c}{subject}\u{201d}")
+        };
+        self.tracked(label, Scope::moving(Move::Soft), || {
+            worktree::commit(&self.git, &self.dir, message, opts)
+        })
     }
 
     pub fn head_message(&self) -> Result<Option<String>> {
@@ -193,11 +298,20 @@ impl Session {
     }
 
     pub fn stash_push(&self, opts: &StashOptions) -> Result<()> {
-        self.write(|| worktree::stash_push(&self.git, &self.dir, opts))
+        self.tracked("Stash changes", Scope::STASH, || {
+            worktree::stash_push(&self.git, &self.dir, opts)
+        })
     }
 
     pub fn stash_action(&self, index: u32, oid: &str, action: StashAction) -> Result<()> {
-        self.write(|| worktree::stash_action(&self.git, &self.dir, index, oid, action))
+        let label = match action {
+            StashAction::Apply => "Apply stash",
+            StashAction::Pop => "Pop stash",
+            StashAction::Drop => "Drop stash",
+        };
+        self.tracked(label, Scope::STASH, || {
+            worktree::stash_action(&self.git, &self.dir, index, oid, action)
+        })
     }
 
     fn git_dir(&self) -> PathBuf {
@@ -205,19 +319,38 @@ impl Session {
     }
 
     pub fn checkout(&self, target: &CheckoutTarget) -> Result<()> {
-        self.write(|| branch::checkout(&self.git, &self.dir, target))
+        let label = match target {
+            CheckoutTarget::Local { name } | CheckoutTarget::Remote { name } => {
+                format!("Check out {name}")
+            }
+            CheckoutTarget::Detached { oid } => format!("Check out {}", undo::short(oid)),
+        };
+        self.tracked(label, Scope::REFS, || {
+            branch::checkout(&self.git, &self.dir, target)
+        })
     }
 
     pub fn create_branch(&self, name: &str, start: &str, checkout: bool) -> Result<()> {
-        self.write(|| branch::create_branch(&self.git, &self.dir, name, start, checkout))
+        let label = if checkout {
+            format!("Create and check out {name}")
+        } else {
+            format!("Create branch {name}")
+        };
+        self.tracked(label, Scope::REFS, || {
+            branch::create_branch(&self.git, &self.dir, name, start, checkout)
+        })
     }
 
     pub fn rename_branch(&self, old: &str, new: &str) -> Result<()> {
-        self.write(|| branch::rename_branch(&self.git, &self.dir, old, new))
+        self.tracked(format!("Rename {old} to {new}"), Scope::REFS, || {
+            branch::rename_branch(&self.git, &self.dir, old, new)
+        })
     }
 
     pub fn delete_branch(&self, name: &str, force: bool) -> Result<()> {
-        self.write(|| branch::delete_branch(&self.git, &self.dir, name, force))
+        self.tracked(format!("Delete branch {name}"), Scope::REFS, || {
+            branch::delete_branch(&self.git, &self.dir, name, force)
+        })
     }
 
     pub fn set_upstream(&self, name: &str, upstream: Option<&str>) -> Result<()> {
@@ -225,11 +358,15 @@ impl Session {
     }
 
     pub fn create_tag(&self, name: &str, target: &str, message: Option<&str>) -> Result<()> {
-        self.write(|| branch::create_tag(&self.git, &self.dir, name, target, message))
+        self.tracked(format!("Create tag {name}"), Scope::REFS, || {
+            branch::create_tag(&self.git, &self.dir, name, target, message)
+        })
     }
 
     pub fn delete_tag(&self, name: &str) -> Result<()> {
-        self.write(|| branch::delete_tag(&self.git, &self.dir, name))
+        self.tracked(format!("Delete tag {name}"), Scope::REFS, || {
+            branch::delete_tag(&self.git, &self.dir, name)
+        })
     }
 
     pub fn op_state(&self) -> Option<OpState> {
@@ -237,12 +374,14 @@ impl Session {
     }
 
     pub fn merge(&self, rev: &str, mode: MergeMode) -> Result<OpOutcome> {
-        self.write(|| sequence::merge(&self.git, &self.dir, &self.git_dir(), rev, mode))
+        self.tracked_op(format!("Merge {}", undo::short(rev)), || {
+            sequence::merge(&self.git, &self.dir, &self.git_dir(), rev, mode)
+        })
     }
 
     /// Rebases HEAD onto `onto`; see [`sequence::rebase`].
     pub fn rebase(&self, onto: &str, interactive: bool, rebase_merges: bool) -> Result<OpOutcome> {
-        self.write(|| {
+        self.tracked_op(format!("Rebase onto {}", undo::short(onto)), || {
             sequence::rebase(
                 &self.git,
                 &self.dir,
@@ -263,15 +402,40 @@ impl Session {
             .parent_ids()
             .count()
             > 1;
-        self.write(|| sequence::pick(&self.git, &self.dir, &self.git_dir(), oid, revert, is_merge))
+        let verb = if revert { "Revert" } else { "Cherry-pick" };
+        self.tracked_op(format!("{verb} {}", undo::short(oid)), || {
+            sequence::pick(&self.git, &self.dir, &self.git_dir(), oid, revert, is_merge)
+        })
     }
 
     pub fn reset(&self, oid: &str, mode: ResetMode) -> Result<()> {
-        self.write(|| sequence::reset(&self.git, &self.dir, oid, mode))
+        let (name, scope) = match mode {
+            ResetMode::Soft => ("soft", Scope::moving(Move::Soft)),
+            ResetMode::Mixed => ("mixed", Scope::moving(Move::Mixed)),
+            ResetMode::Hard => ("hard", Scope::FILES),
+        };
+        self.tracked(
+            format!("Reset to {} ({name})", undo::short(oid)),
+            scope,
+            || sequence::reset(&self.git, &self.dir, oid, mode),
+        )
     }
 
     pub fn op_control(&self, action: OpControl) -> Result<OpOutcome> {
-        self.write(|| sequence::control(&self.git, &self.dir, &self.git_dir(), action))
+        self.write(|| {
+            let out = sequence::control(&self.git, &self.dir, &self.git_dir(), action)?;
+            if !out.stopped {
+                let pending = self
+                    .pending
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
+                if let Some((label, before)) = pending.filter(|_| action != OpControl::Abort) {
+                    self.record(label, Scope::REFS, before);
+                }
+            }
+            Ok(out)
+        })
     }
 
     pub fn conflict_file(&self, path: &str) -> Result<ConflictFile> {
@@ -354,7 +518,7 @@ impl Session {
         cancel: &Cancel,
         on_progress: impl FnMut(Progress),
     ) -> Result<OpOutcome> {
-        self.write(|| {
+        self.tracked_op("Pull", || {
             remote::pull(
                 &self.git,
                 &self.dir,

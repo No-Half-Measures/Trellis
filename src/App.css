@@ -1385,6 +1385,10 @@ p.small {
   gap: 8px;
 }
 
+.toast-head > span {
+  flex: 1;
+}
+
 .toast-detail {
   max-height: 160px;
   margin: 6px 0 0;

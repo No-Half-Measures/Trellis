@@ -242,7 +242,7 @@ export function RepoDialog({ ctx, spec, onClose }: Props) {
             [
               ["soft", "Soft", "Keep all changes staged."],
               ["mixed", "Mixed", "Keep changes in the working tree, unstaged."],
-              ["hard", "Hard", "Discard all uncommitted changes. This cannot be undone."],
+              ["hard", "Hard", "Discard all uncommitted changes."],
             ] as const
           ).map(([mode, label, hint]) => (
             <label key={mode} className="choice">

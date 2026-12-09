@@ -36,6 +36,7 @@ export type Run = <T>(
   opts?: RunOptions<T>,
 ) => Promise<T | undefined>;
 export type OpState = B.OpState_Serialize;
+export type UndoState = B.UndoState_Serialize;
 export type ConflictFile = B.ConflictFile_Serialize;
 export type {
   MergeChunk,

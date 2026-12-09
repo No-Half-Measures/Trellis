@@ -19,6 +19,8 @@ pub enum ErrorKind {
     Command,
     /// The data the action was based on changed; refresh and retry.
     Stale,
+    /// The action was refused; the message explains why.
+    Refused,
     /// The user cancelled the operation.
     Cancelled,
     Internal,
@@ -54,6 +56,7 @@ impl From<git_core::Error> for IpcError {
             E::Command { stderr, .. } => (ErrorKind::Command, Some(stderr)),
             E::Stale => (ErrorKind::Stale, None),
             E::Cancelled => (ErrorKind::Cancelled, None),
+            E::Refused(_) => (ErrorKind::Refused, None),
             E::BadVersion(_) | E::Io(_) | E::Gix(_) => (ErrorKind::Internal, None),
         };
         Self {

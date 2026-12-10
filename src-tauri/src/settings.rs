@@ -47,6 +47,8 @@ pub struct Preferences {
     pub zoom: u32,
     /// Minutes between background fetches; 0 turns them off.
     pub auto_fetch_minutes: u32,
+    /// Look for a new version of the app at startup and once a day.
+    pub check_updates: bool,
 }
 
 impl Default for Preferences {
@@ -55,6 +57,7 @@ impl Default for Preferences {
             theme: ThemeChoice::System,
             zoom: 100,
             auto_fetch_minutes: 10,
+            check_updates: true,
         }
     }
 }

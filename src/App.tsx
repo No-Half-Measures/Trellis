@@ -7,6 +7,7 @@ import { EditorDialog } from "./components/EditorDialog";
 import { RepoView, type RepoHandle } from "./components/RepoView";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
+import { UpdateDialog } from "./components/UpdateDialog";
 import { pickFolder, Welcome } from "./components/Welcome";
 import type { OpenedRepo, Preferences } from "./lib/types";
 import { errorMessage, samePath } from "./lib/format";
@@ -23,6 +24,7 @@ import {
   type PaletteItem,
 } from "./lib/shortcuts";
 import { useAsync } from "./lib/useAsync";
+import { useUpdate } from "./lib/useUpdate";
 import "./App.css";
 
 export default function App() {
@@ -37,6 +39,11 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   /** `null` until loaded. */
   const [preferences, setPreferences] = useState<Preferences | null>(null);
+  const info = useAsync("info", () => commands.appInfo());
+  const { update, check: checkUpdate } = useUpdate(
+    Boolean(info.data?.updates && preferences?.checkUpdates),
+  );
+  const [updateOpen, setUpdateOpen] = useState(false);
   const [accountsOpen, setAccountsOpen] = useState(false);
   /** Bumped when hosting accounts change. */
   const [accountsTick, setAccountsTick] = useState(0);
@@ -225,7 +232,7 @@ export default function App() {
         {!current && (
           <>
             {openError && <p className="error">{openError}</p>}
-            <Welcome onOpened={onOpened} />
+            <Welcome onOpened={onOpened} gitError={git.error} />
           </>
         )}
       </div>
@@ -233,6 +240,11 @@ export default function App() {
       <footer className="statusbar">
         <span>{current ? current.path : ""}</span>
         <span className="statusbar-right">
+          {update && (
+            <button className="link" onClick={() => setUpdateOpen(true)}>
+              Update to {update.version}
+            </button>
+          )}
           <button
             className="link"
             title={shortcuts.hint("Show command palette", "app.palette")}
@@ -262,6 +274,12 @@ export default function App() {
         <SettingsDialog
           preferences={preferences}
           onChange={setPreferences}
+          info={info.data}
+          onCheckUpdate={checkUpdate}
+          onUpdate={() => {
+            setSettingsOpen(false);
+            setUpdateOpen(true);
+          }}
           onShortcuts={() => {
             setSettingsOpen(false);
             setShortcutsOpen(true);
@@ -272,6 +290,9 @@ export default function App() {
           }}
           onClose={() => setSettingsOpen(false)}
         />
+      )}
+      {updateOpen && update && (
+        <UpdateDialog update={update} onClose={() => setUpdateOpen(false)} />
       )}
       {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
       {accountsOpen && (

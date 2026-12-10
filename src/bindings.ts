@@ -9,6 +9,13 @@ export const commands = {
 	gitInfo: (options?: InvokeOptions) => __TAURI_INVOKE<GitInfo>("git_info", undefined, options),
 	/**  Repository paths given on the command line, e.g. `trellis C:/src/repo`. */
 	startupPaths: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("startup_paths", undefined, options),
+	appInfo: (options?: InvokeOptions) => __TAURI_INVOKE<AppInfo>("app_info", undefined, options),
+	checkForUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<AvailableUpdate | null>("check_for_update", undefined, options),
+	/**
+	 *  Downloads the update found last, reporting percentages, and installs it.
+	 *  That ends the app, and the installer starts the new version.
+	 */
+	installUpdate: (onProgress: Channel<number>, options?: InvokeOptions) => __TAURI_INVOKE<null>("install_update", { onProgress }, options),
 	preferences: (options?: InvokeOptions) => __TAURI_INVOKE<Preferences_Serialize>("preferences", undefined, options),
 	savePreferences: (preferences: Preferences_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("save_preferences", { preferences }, options),
 	recentRepos: (options?: InvokeOptions) => __TAURI_INVOKE<RecentRepo[]>("recent_repos", undefined, options),
@@ -149,11 +156,22 @@ export type Account = {
 	login: string,
 };
 
+export type AppInfo = {
+	version: string,
+	/**  Whether this build can update itself. */
+	updates: boolean,
+};
+
 /**  git or ssh is waiting for an answer to `prompt`; reply with `askpass_reply`. */
 export type AskpassPrompt = {
 	id: number,
 	prompt: string,
 	kind: PromptKind,
+};
+
+export type AvailableUpdate = {
+	version: string,
+	notes: string,
 };
 
 export type Blame = {
@@ -790,6 +808,8 @@ export type Preferences_Deserialize = {
 	zoom?: number,
 	/**  Minutes between background fetches; 0 turns them off. */
 	autoFetchMinutes?: number,
+	/**  Look for a new version of the app at startup and once a day. */
+	checkUpdates?: boolean,
 };
 
 /**  What the Settings dialog changes. */
@@ -799,6 +819,8 @@ export type Preferences_Serialize = {
 	zoom: number,
 	/**  Minutes between background fetches; 0 turns them off. */
 	autoFetchMinutes: number,
+	/**  Look for a new version of the app at startup and once a day. */
+	checkUpdates: boolean,
 };
 
 export type Profile = Profile_Serialize | Profile_Deserialize;

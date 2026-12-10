@@ -2200,3 +2200,14 @@ mod pull_requests {
         assert_eq!(f.run(&["branch", "--list", "pr/5"]), "");
     }
 }
+
+#[test]
+fn a_session_can_be_paused_once() {
+    let f = Fixture::history();
+    let session = f.session();
+    let paused = session.pause();
+    assert!(paused.is_some());
+    assert!(session.pause().is_none());
+    drop(paused);
+    assert!(session.pause().is_some());
+}

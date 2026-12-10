@@ -1877,6 +1877,14 @@ button.danger-button {
   overflow-wrap: anywhere;
 }
 
+.update-notes {
+  max-height: 40vh;
+  margin: 0;
+  overflow: auto;
+  font: inherit;
+  white-space: pre-wrap;
+}
+
 .ci-badge {
   flex: none;
   width: 18px;

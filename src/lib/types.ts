@@ -57,6 +57,8 @@ export type Preferences = B.Preferences_Serialize;
 export type HostedRepo = B.HostedRepo_Serialize;
 export type {
   Account,
+  AppInfo,
+  AvailableUpdate,
   CommitState,
   CommitStatus,
   DeviceCode,

@@ -9,6 +9,8 @@ import { useAsync } from "../lib/useAsync";
 
 interface Props {
   onOpened: (repo: OpenedRepo) => void;
+  /** Why Git cannot be used, if it can't. */
+  gitError?: string;
 }
 
 export const pickFolder = async (title: string) => {
@@ -25,7 +27,7 @@ const repoNameFromUrl = (url: string) =>
     .pop()
     ?.replace(/\.git$/, "") ?? "";
 
-export function Welcome({ onOpened }: Props) {
+export function Welcome({ onOpened, gitError }: Props) {
   const [recentVersion, setRecentVersion] = useState(0);
   const recent = useAsync(`recent:${recentVersion}`, () => commands.recentRepos());
   const [error, setError] = useState<string | null>(null);
@@ -56,6 +58,18 @@ export function Welcome({ onOpened }: Props) {
   return (
     <main className="welcome">
       <h1>Trellis</h1>
+      {gitError && (
+        <p className="error">
+          Git cannot be used: {gitError}. Trellis needs Git for Windows 2.40 or newer.{" "}
+          <button
+            className="link"
+            onClick={() => void commands.openWebPage("https://git-scm.com/download/win")}
+          >
+            Download it
+          </button>
+          , then start Trellis again.
+        </p>
+      )}
       <div className="welcome-actions">
         <button onClick={openFolder}>Open repository…</button>
         <button onClick={() => setCloning((c) => !c)} aria-expanded={cloning}>

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { commands } from "../bindings";
 import { errorMessage } from "../lib/format";
-import type { Preferences } from "../lib/types";
+import type { AppInfo, AvailableUpdate, Preferences } from "../lib/types";
 import { Modal } from "./Modal";
 
 const THEMES: Record<Preferences["theme"], string> = {
@@ -15,14 +15,40 @@ const FETCH_MINUTES = [1, 5, 10, 30, 60];
 interface Props {
   preferences: Preferences;
   onChange: (preferences: Preferences) => void;
+  info: AppInfo | undefined;
+  onCheckUpdate: () => Promise<AvailableUpdate | null>;
+  /** Shows the update that was found. */
+  onUpdate: () => void;
   onShortcuts: () => void;
   onAccounts: () => void;
   onClose: () => void;
 }
 
 /** App-wide settings. Changes apply and are saved at once. */
-export function SettingsDialog({ preferences, onChange, onShortcuts, onAccounts, onClose }: Props) {
+export function SettingsDialog({
+  preferences,
+  onChange,
+  info,
+  onCheckUpdate,
+  onUpdate,
+  onShortcuts,
+  onAccounts,
+  onClose,
+}: Props) {
   const [error, setError] = useState<string | null>(null);
+  const [checked, setChecked] = useState<"checking" | "latest" | null>(null);
+
+  const checkUpdate = async () => {
+    setChecked("checking");
+    setError(null);
+    try {
+      if (await onCheckUpdate()) onUpdate();
+      else setChecked("latest");
+    } catch (err) {
+      setError(`Could not check for updates: ${errorMessage(err)}`);
+      setChecked(null);
+    }
+  };
 
   const change = (part: Partial<Preferences>) => {
     const next = { ...preferences, ...part };
@@ -78,6 +104,33 @@ export function SettingsDialog({ preferences, onChange, onShortcuts, onAccounts,
           Hosting accounts…
         </button>
       </p>
+      {info?.updates && (
+        <label className="toggle">
+          <input
+            type="checkbox"
+            checked={preferences.checkUpdates}
+            onChange={(e) => change({ checkUpdates: e.currentTarget.checked })}
+          />
+          Look for new versions once a day
+        </label>
+      )}
+      {info && (
+        <p className="muted" role="status">
+          Trellis {info.version}.{" "}
+          {info.updates &&
+            (checked === "latest" ? (
+              "This is the newest version."
+            ) : (
+              <button
+                className="link"
+                disabled={checked === "checking"}
+                onClick={() => void checkUpdate()}
+              >
+                {checked === "checking" ? "Checking…" : "Check for updates"}
+              </button>
+            ))}
+        </p>
+      )}
       {error && <p className="error">{error}</p>}
       <div className="modal-actions">
         <button className="primary" onClick={onClose}>

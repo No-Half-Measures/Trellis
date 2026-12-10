@@ -1,0 +1,54 @@
+# Builds the installer for a version tag and puts it in a draft release.
+# docs/RELEASING.md explains the setup and the steps.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      RELEASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases
+      UPDATER_PUBKEY: ${{ vars.UPDATER_PUBKEY }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Check the version
+        run: node scripts/release.mjs check $env:GITHUB_REF_NAME
+
+      - run: npm ci
+
+      - run: cargo test --workspace
+
+      - run: node scripts/release.mjs config
+
+      - name: Build and sign the installer
+        run: npx tauri build --config release.conf.json
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TRELLIS_GITHUB_CLIENT_ID: ${{ vars.TRELLIS_GITHUB_CLIENT_ID }}
+          TRELLIS_GITLAB_CLIENT_ID: ${{ vars.TRELLIS_GITLAB_CLIENT_ID }}
+
+      - name: Create the draft release
+        shell: bash
+        run: |
+          node scripts/release.mjs manifest
+          node scripts/release.mjs notes
+          cd target/release/bundle/nsis
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "Trellis ${GITHUB_REF_NAME#v}" --notes-file "$GITHUB_WORKSPACE/notes.md" \
+            *_"${GITHUB_REF_NAME#v}"_x64-setup.exe latest.json
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -2,6 +2,7 @@ mod accounts;
 mod error;
 pub mod helper;
 mod settings;
+mod updates;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -978,6 +979,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
         .commands(collect_commands![
             git_info,
             startup_paths,
+            updates::app_info,
+            updates::check_for_update,
+            updates::install_update,
             preferences,
             save_preferences,
             recent_repos,
@@ -1102,6 +1106,8 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::Found::default())
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
             builder.mount_events(app);

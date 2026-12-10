@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock, TryLockError};
 
 use crate::branch::{self, CheckoutTarget};
 use crate::cli::{Cancel, Git, Progress};
@@ -158,6 +158,16 @@ impl Session {
 
     pub fn blame(&self, oid: &str, path: &str) -> Result<Blame> {
         log::blame(&self.git, &self.dir, oid, path)
+    }
+
+    /// Keeps the repository from being changed through this session until
+    /// dropped; `None` if something is changing it now.
+    pub fn pause(&self) -> Option<MutexGuard<'_, ()>> {
+        match self.write.try_lock() {
+            Ok(guard) => Some(guard),
+            Err(TryLockError::Poisoned(e)) => Some(e.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        }
     }
 
     /// Runs a mutating operation while holding the write lock.

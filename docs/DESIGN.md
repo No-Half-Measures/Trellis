@@ -93,8 +93,9 @@ editing, Cloud Patches, deep links to cloud services, Team View.
   commit view when WIP is selected.
 - **Banner** above the graph during an in-progress operation (merge, rebase,
   cherry-pick, revert) with Continue / Skip / Abort.
-- Every action is reachable from the command palette (`Ctrl+Shift+P`) and
-  has a rebindable shortcut.
+- Repository actions are reachable from the command palette
+  (`Ctrl+Shift+P`). Those that don't name a specific branch, tag, stash or
+  file have a rebindable shortcut.
 
 ## Key interactions
 

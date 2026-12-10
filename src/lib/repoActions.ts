@@ -5,6 +5,7 @@ import type { DialogSpec } from "../components/RepoDialog";
 import type { DragItem, DropTarget } from "./dnd";
 import { errorMessage, loadPref, shortOid } from "./format";
 import { isPushRejected } from "./network";
+import type { PaletteItem } from "./shortcuts";
 import type {
   BranchRef,
   GraphRow,
@@ -216,7 +217,11 @@ function mergeItem(ctx: ActionContext, fullName: string, label: string): MenuIte
 }
 
 /** Plain and interactive rebases of HEAD onto `onto` (a full ref name or an oid). */
-function rebaseItems(ctx: ActionContext, onto: string, label: string): MenuItem[] {
+function rebaseItems(
+  ctx: ActionContext,
+  onto: string,
+  label: string,
+): Exclude<MenuItem, "separator">[] {
   const head = ctx.refs?.headBranch;
   if (!head) return [];
   const open = (interactive: boolean) =>
@@ -228,6 +233,7 @@ function rebaseItems(ctx: ActionContext, onto: string, label: string): MenuItem[
 }
 
 const copy = (text: string): MenuItem => ({
+  command: "commit.copy",
   label: "Copy commit SHA",
   onSelect: () => void navigator.clipboard?.writeText(text),
 });
@@ -255,15 +261,18 @@ export function commitMenu(ctx: ActionContext, row: GraphRow): MenuItem[] {
           ),
       })),
     {
+      command: "commit.checkout",
       label: "Check out this commit (detached)",
       onSelect: () => void checkout(ctx, { kind: "detached", oid: row.oid }, shortOid(row.oid)),
     },
     "separator",
     {
+      command: "commit.branch",
       label: "Create branch here…",
       onSelect: () => ctx.openDialog({ kind: "createBranch", start: row.oid, label }),
     },
     {
+      command: "commit.tag",
       label: "Create tag here…",
       onSelect: () => ctx.openDialog({ kind: "createTag", target: row.oid, label }),
     },
@@ -271,14 +280,23 @@ export function commitMenu(ctx: ActionContext, row: GraphRow): MenuItem[] {
     ...branches
       .filter((r) => r.kind === "remote" || r.name !== head)
       .map((r) => mergeItem(ctx, r.fullName, r.name)),
-    ...(isHead ? [] : rebaseItems(ctx, row.oid, shortOid(row.oid))),
+    ...(isHead ? [] : rebaseItems(ctx, row.oid, shortOid(row.oid))).map((item, i) => ({
+      ...item,
+      command: (["commit.rebase", "commit.rebaseInteractive"] as const)[i],
+    })),
     {
+      command: "commit.cherryPick",
       label: head ? `Cherry-pick into ${head}` : "Cherry-pick",
       disabled: isHead,
       onSelect: () => void pick(ctx, row.oid, false),
     },
-    { label: "Revert this commit", onSelect: () => void pick(ctx, row.oid, true) },
     {
+      command: "commit.revert",
+      label: "Revert this commit",
+      onSelect: () => void pick(ctx, row.oid, true),
+    },
+    {
+      command: "commit.reset",
       label: `Reset ${head ?? "HEAD"} to this commit…`,
       disabled: isHead,
       onSelect: () => ctx.openDialog({ kind: "reset", oid: row.oid, label, branch: head }),
@@ -396,6 +414,25 @@ export function refMenu(ctx: ActionContext, section: RefSection, ref: BranchRef)
       danger: true,
       onSelect: () => void pushRef(ctx, r.name, ref.fullName, true),
     })),
+  ];
+}
+
+const paletteItems = (group: string, items: MenuItem[]): PaletteItem[] =>
+  items.flatMap((item) =>
+    item === "separator" || item.disabled ? [] : [{ group, label: item.label, run: item.onSelect }],
+  );
+
+/** Palette entries for every branch, tag and remote. */
+export function refPaletteItems(ctx: ActionContext): PaletteItem[] {
+  const refs = ctx.refs;
+  if (!refs) return [];
+  return [
+    ...refs.local.flatMap((r) => paletteItems(`Branch ${r.name}`, refMenu(ctx, "local", r))),
+    ...refs.remote.flatMap((r) =>
+      paletteItems(`Remote branch ${r.name}`, refMenu(ctx, "remote", r)),
+    ),
+    ...refs.tags.flatMap((r) => paletteItems(`Tag ${r.name}`, refMenu(ctx, "tag", r))),
+    ...ctx.remotes.flatMap((r) => paletteItems(`Remote ${r.name}`, remoteMenu(ctx, r))),
   ];
 }
 

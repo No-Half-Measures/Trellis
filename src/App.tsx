@@ -1,11 +1,24 @@
 import { useEffect, useRef, useState } from "react";
 import { commands } from "./bindings";
 import { AskpassDialog } from "./components/AskpassDialog";
+import { CommandPalette } from "./components/CommandPalette";
 import { EditorDialog } from "./components/EditorDialog";
-import { RepoView } from "./components/RepoView";
-import { Welcome } from "./components/Welcome";
+import { RepoView, type RepoHandle } from "./components/RepoView";
+import { ShortcutsDialog } from "./components/ShortcutsDialog";
+import { pickFolder, Welcome } from "./components/Welcome";
 import type { OpenedRepo } from "./lib/types";
 import { errorMessage } from "./lib/format";
+import {
+  COMMAND_IDS,
+  commandFor,
+  COMMANDS,
+  editsText,
+  isReload,
+  keyOf,
+  useShortcuts,
+  type CommandMap,
+  type PaletteItem,
+} from "./lib/shortcuts";
 import { useAsync } from "./lib/useAsync";
 import "./App.css";
 
@@ -14,10 +27,15 @@ export default function App() {
   // `null` shows the welcome page.
   const [active, setActive] = useState<number | null>(null);
   const git = useAsync("git", () => commands.gitInfo());
-  const [startupError, setStartupError] = useState<string | null>(null);
+  const [openError, setOpenError] = useState<string | null>(null);
   const startupDone = useRef(false);
+  const [palette, setPalette] = useState<PaletteItem[] | null>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const repoView = useRef<RepoHandle>(null);
+  const shortcuts = useShortcuts();
 
   const onOpened = (repo: OpenedRepo) => {
+    setOpenError(null);
     // Opening a repo that already has a tab switches to it instead.
     const existing = tabs.find((t) => t.path === repo.path);
     if (existing) {
@@ -40,7 +58,7 @@ export default function App() {
           setTabs((t) => [...t, repo]);
           setActive(repo.sessionId);
         } catch (err) {
-          setStartupError(errorMessage(err));
+          setOpenError(errorMessage(err));
         }
       }
     });
@@ -54,6 +72,78 @@ export default function App() {
   };
 
   const current = tabs.find((t) => t.sessionId === active);
+
+  const openPath = async (path: string) => {
+    try {
+      onOpened(await commands.openRepo(path));
+    } catch (err) {
+      setOpenError(errorMessage(err));
+      setActive(null);
+    }
+  };
+
+  const switchTab = (step: number) => {
+    const i = tabs.findIndex((t) => t.sessionId === active);
+    const next = i < 0 ? (step > 0 ? 0 : tabs.length - 1) : (i + step + tabs.length) % tabs.length;
+    setActive(tabs[next].sessionId);
+  };
+
+  const allCommands = (): CommandMap => ({
+    "app.palette": { run: () => void openPalette() },
+    "app.shortcuts": { run: () => setShortcutsOpen(true) },
+    "app.open": {
+      run: async () => {
+        const dir = await pickFolder("Open repository");
+        if (dir) await openPath(dir);
+      },
+    },
+    "app.newTab": { run: () => setActive(null) },
+    "app.closeTab": { disabled: !current, run: () => current && closeTab(current.sessionId) },
+    "app.nextTab": { disabled: tabs.length === 0, run: () => switchTab(1) },
+    "app.previousTab": { disabled: tabs.length === 0, run: () => switchTab(-1) },
+    ...repoView.current?.commands(),
+  });
+
+  const openPalette = async () => {
+    const recent = await commands.recentRepos().catch(() => []);
+    const available = allCommands();
+    setPalette([
+      ...COMMAND_IDS.flatMap((id) => {
+        const command = available[id];
+        if (!command || command.disabled || id === "app.palette") return [];
+        const { group, label } = COMMANDS[id];
+        return [{ group, label, keys: shortcuts.text(id), run: command.run }];
+      }),
+      ...tabs
+        .filter((t) => t.sessionId !== active)
+        .map((t) => ({
+          group: "Tab",
+          label: `Switch to ${t.name}`,
+          run: () => setActive(t.sessionId),
+        })),
+      ...recent
+        .filter((r) => !tabs.some((t) => t.path === r.path))
+        .map((r) => ({ group: r.path, label: `Open ${r.name}`, run: () => void openPath(r.path) })),
+      ...(repoView.current?.more() ?? []),
+    ]);
+  };
+
+  // Re-added on every render so it sees the current tabs.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const key = keyOf(e);
+      if (key === null || e.defaultPrevented) return;
+      if (isReload(key)) e.preventDefault();
+      const id = commandFor(key);
+      if (!id || editsText(e, key) || document.querySelector(".modal-backdrop, .context-menu"))
+        return;
+      e.preventDefault();
+      const command = allCommands()[id];
+      if (command && !command.disabled && !e.repeat) command.run();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   return (
     <div className="app">
@@ -90,11 +180,16 @@ export default function App() {
 
       <div className="content">
         {tabs.map((t) => (
-          <RepoView key={t.sessionId} repo={t} active={t.sessionId === active} />
+          <RepoView
+            key={t.sessionId}
+            ref={t.sessionId === active ? repoView : null}
+            repo={t}
+            active={t.sessionId === active}
+          />
         ))}
         {!current && (
           <>
-            {startupError && <p className="error">{startupError}</p>}
+            {openError && <p className="error">{openError}</p>}
             <Welcome onOpened={onOpened} />
           </>
         )}
@@ -102,7 +197,14 @@ export default function App() {
 
       <footer className="statusbar">
         <span>{current ? current.path : ""}</span>
-        <span>
+        <span className="statusbar-right">
+          <button
+            className="link"
+            title={shortcuts.hint("Show command palette", "app.palette")}
+            onClick={() => void openPalette()}
+          >
+            Commands
+          </button>
           {git.error ? (
             <span className="error-text">{git.error}</span>
           ) : git.data ? (
@@ -112,6 +214,8 @@ export default function App() {
           )}
         </span>
       </footer>
+      {palette && <CommandPalette items={palette} onClose={() => setPalette(null)} />}
+      {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
       <EditorDialog />
       <AskpassDialog />
     </div>

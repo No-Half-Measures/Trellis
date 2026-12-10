@@ -1,7 +1,16 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
+import type { CommandId } from "../lib/shortcuts";
 
 export type MenuItem =
-  { label: string; onSelect: () => void; danger?: boolean; disabled?: boolean } | "separator";
+  | {
+      label: string;
+      onSelect: () => void;
+      danger?: boolean;
+      disabled?: boolean;
+      /** The command this item runs, if it can have a shortcut. */
+      command?: CommandId;
+    }
+  | "separator";
 
 export interface MenuState {
   x: number;

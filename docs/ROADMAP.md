@@ -71,7 +71,7 @@ are rough. Each phase ends with a usable build and a tagged pre-release.
 
 - [x] Operation log, undo/redo, pinned snapshot refs
 - [x] Profiles (identity, signing key) and per-repo default
-- Command palette (cmdk), rebindable shortcuts
+- [x] Command palette, rebindable shortcuts
 - Embedded terminal (`crates/pty` + xterm.js)
 
 ## Phase 6 — Submodules, worktrees, LFS (2–3 weeks)

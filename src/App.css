@@ -1492,6 +1492,70 @@ p.small {
   cursor: pointer;
 }
 
+.statusbar-right {
+  display: flex;
+  gap: 16px;
+}
+
+.modal.palette,
+.modal.shortcuts {
+  width: min(640px, calc(100vw - 32px));
+}
+
+.palette ul,
+.shortcuts ul {
+  max-height: 55vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.palette li,
+.shortcuts li {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 5px 8px;
+  border-radius: 4px;
+}
+
+.palette li {
+  cursor: pointer;
+}
+
+.palette li[aria-selected="true"] {
+  background: var(--select);
+}
+
+.palette-label {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.palette-group {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.palette kbd {
+  flex: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+}
+
+.shortcut-key {
+  flex: none;
+  min-width: 120px;
+}
+
 .profile-button {
   flex: none;
   max-width: 180px;

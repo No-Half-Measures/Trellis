@@ -1,6 +1,13 @@
 import { Channel } from "@tauri-apps/api/core";
 import { confirm } from "@tauri-apps/plugin-dialog";
-import { KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState } from "react";
+import {
+  KeyboardEvent as ReactKeyboardEvent,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import { commands, events, type IpcError_Serialize } from "../bindings";
 import { errorMessage, savePref, shortOid } from "../lib/format";
 import type { DragItem, DropTarget } from "../lib/dnd";
@@ -15,11 +22,14 @@ import {
   pullModePref,
   pushBranch,
   refMenu,
+  refPaletteItems,
   remoteMenu,
   remoteName,
   type ActionContext,
 } from "../lib/repoActions";
+import { useShortcuts, type CommandMap, type PaletteItem } from "../lib/shortcuts";
 import type {
+  DiffSide,
   GraphOptions,
   GraphRow,
   GraphSummary,
@@ -38,6 +48,7 @@ import type {
   RunOptions,
   StashAction,
   StashRef,
+  StatusFile,
   UndoState,
   WorkingStatus,
 } from "../lib/types";
@@ -53,7 +64,7 @@ import { RepoDialog, type DialogSpec } from "./RepoDialog";
 import { Sidebar } from "./Sidebar";
 import { Toasts, useToasts } from "./Toasts";
 import { WorkingDiffView } from "./WorkingDiffView";
-import { WorkingFile, WorkingPanel } from "./WorkingPanel";
+import { ignorePattern, WorkingFile, WorkingPanel, type CommitDraft } from "./WorkingPanel";
 
 const DEFAULT_OPTIONS: GraphOptions = {
   hiddenRefs: [],
@@ -84,12 +95,20 @@ interface Search {
   index: number;
 }
 
-/** Whether a key press belongs to a text field rather than the app. */
-const isEditable = (target: EventTarget | null) =>
-  target instanceof HTMLElement &&
-  (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
+/** What the app's shortcuts and command palette can do in a repository. */
+export interface RepoHandle {
+  commands: () => CommandMap;
+  /** Palette-only entries for the branches, files, stashes and profiles that exist now. */
+  more: () => PaletteItem[];
+}
 
-export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }) {
+interface Props {
+  ref: Ref<RepoHandle>;
+  repo: OpenedRepo;
+  active: boolean;
+}
+
+export function RepoView({ ref, repo, active }: Props) {
   const id = repo.sessionId;
   const [options, setOptions] = useState(DEFAULT_OPTIONS);
   const [reload, setReload] = useState(0);
@@ -145,6 +164,13 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
     () => commands.repoProfile(id),
     String(id),
   );
+  const selectedCommit = useAsync<GraphRow | undefined>(
+    selected && graph.data ? `${graphKey}:${selected.row}:${selected.oid}` : null,
+    async () =>
+      (await commands.graphRows(id, selected!.row, 1)).find((r) => r.oid === selected!.oid),
+  );
+  const draft = useRef<CommitDraft>(null);
+  const shortcuts = useShortcuts();
   const conflicted =
     workFile !== null && (status.data?.conflicted.some((f) => f.path === workFile.path) ?? false);
   const changes = status.data
@@ -204,10 +230,6 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
       refs: true,
       success: (label) => `${redo ? "Redid" : "Undid"}: ${label}`,
     });
-  const stepRef = useRef(step);
-  useEffect(() => {
-    stepRef.current = step;
-  });
 
   const runNetwork: RunNetwork = (label, fn, opts) => {
     const opId = nextOpId();
@@ -296,7 +318,7 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
   };
 
   const profileMenu = (x: number, y: number) => {
-    const current = profile.data?.profile ?? null;
+    const current = currentProfile;
     const item = (p: Profile | null) => ({
       label: `${p?.id === current?.id ? "✓ " : ""}${p?.label ?? "No profile (Git's own settings)"}`,
       onSelect: () => void chooseProfile(p?.id ?? null),
@@ -410,29 +432,11 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
   };
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || !(file || workFile)) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "F5") {
-        e.preventDefault();
-        setReload((r) => r + 1);
-        setWorkTick((t) => t + 1);
-      } else if (e.ctrlKey && e.key.toLowerCase() === "f") {
-        e.preventDefault();
-        searchInput.current?.focus();
-        searchInput.current?.select();
-      } else if (
-        e.ctrlKey &&
-        !e.altKey &&
-        ["z", "y"].includes(e.key.toLowerCase()) &&
-        !isEditable(e.target)
-      ) {
-        e.preventDefault();
-        if (busyRef.current === null)
-          void stepRef.current(e.key.toLowerCase() === "y" || e.shiftKey);
-      } else if (e.key === "Escape" && (file || workFile)) {
-        setFile(null);
-        setWorkFile(null);
-      }
+      if (e.key !== "Escape") return;
+      setFile(null);
+      setWorkFile(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -453,52 +457,275 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
   const headBranch = refs.data?.local.find((b) => b.name === refs.data?.headBranch);
   const highlight = search ? new Set(search.hits) : null;
   const filtered = options.soloRefs.length + options.hiddenRefs.length;
+  const currentProfile = profile.data?.profile ?? null;
+  const headLabel =
+    refs.data?.headOid && `HEAD (${refs.data.headBranch ?? shortOid(refs.data.headOid)})`;
+
+  /** Commands that wait for a running operation to finish. */
+  const write = (available: unknown, run: () => void) => ({
+    disabled: busy !== null || !available,
+    run,
+  });
+  const toggleView = (key: "hideRemotes" | "hideTags" | "hideStashes") => ({
+    run: () => setOptions({ ...options, [key]: !options[key] }),
+  });
+  const opKind = op.data?.kind;
+  const repoCommands = {
+    "repo.undo": write(undo.data?.undo, () => void step(false)),
+    "repo.redo": write(undo.data?.redo, () => void step(true)),
+    "repo.refresh": {
+      run: () => {
+        setReload((r) => r + 1);
+        setWorkTick((t) => t + 1);
+      },
+    },
+    "repo.fetch": write(hasRemotes, () => void fetchRemote(actions, null)),
+    "repo.pull": write(
+      headBranch?.upstream && !headBranch.upstream.gone,
+      () => void pull(actions, pullMode),
+    ),
+    "repo.push": write(
+      hasRemotes && headBranch,
+      () => headBranch && void pushBranch(actions, headBranch),
+    ),
+    "repo.pushTo": write(
+      hasRemotes && headBranch,
+      () => headBranch && setDialog({ kind: "push", branch: headBranch.name }),
+    ),
+    "repo.addRemote": write(true, () => setDialog({ kind: "addRemote" })),
+    "changes.show": { run: selectWip },
+    "changes.stageAll": write(
+      status.data?.unstaged.length,
+      () => void run("Staging", () => commands.stageFiles(id, [])),
+    ),
+    "changes.unstageAll": write(
+      status.data?.staged.length,
+      () => void run("Unstaging", () => commands.unstageFiles(id, [])),
+    ),
+    "changes.discardAll": write(
+      status.data?.unstaged.length,
+      () =>
+        status.data &&
+        void run("Discarding", () => commands.discardFiles(id, status.data!.unstaged)),
+    ),
+    "changes.stash": write(
+      changes > 0,
+      () =>
+        void run("Stashing", () => commands.stashPush(id, { includeUntracked: true }), {
+          refs: true,
+          success: () => "Stashed changes",
+        }),
+    ),
+    "changes.pop": write(
+      refs.data?.stashes.length,
+      () => refs.data && void stashAction(refs.data.stashes[0], "pop"),
+    ),
+    "branch.create": write(
+      headLabel,
+      () =>
+        refs.data?.headOid &&
+        headLabel &&
+        setDialog({ kind: "createBranch", start: refs.data.headOid, label: headLabel }),
+    ),
+    "branch.tag": write(
+      headLabel,
+      () =>
+        refs.data?.headOid &&
+        headLabel &&
+        setDialog({ kind: "createTag", target: refs.data.headOid, label: headLabel }),
+    ),
+    "branch.rename": write(
+      headBranch,
+      () => headBranch && setDialog({ kind: "renameBranch", name: headBranch.name }),
+    ),
+    "branch.upstream": write(
+      headBranch,
+      () =>
+        headBranch &&
+        setDialog({
+          kind: "upstream",
+          name: headBranch.name,
+          current: headBranch.upstream?.name ?? null,
+          remotes: refs.data?.remote.map((r) => r.name) ?? [],
+        }),
+    ),
+    "op.continue": write(
+      opKind && opKind !== "bisect" && status.data?.conflicted.length === 0,
+      () => void controlOp("continue"),
+    ),
+    "op.skip": write(
+      opKind === "rebase" || opKind === "cherryPick" || opKind === "revert",
+      () => void controlOp("skip"),
+    ),
+    "op.abort": write(opKind, () => void controlOp("abort")),
+    "view.remotes": toggleView("hideRemotes"),
+    "view.tags": toggleView("hideTags"),
+    "view.stashes": toggleView("hideStashes"),
+    "view.reset": {
+      disabled: filtered === 0,
+      run: () => setOptions({ ...options, soloRefs: [], hiddenRefs: [] }),
+    },
+    "profile.manage": write(true, () => setProfilesOpen(true)),
+    "profile.write": write(
+      currentProfile,
+      () => currentProfile && void writeIdentity(currentProfile),
+    ),
+  } satisfies CommandMap;
+
+  /** Props of the toolbar button for a command. */
+  const tool = (command: keyof typeof repoCommands, title: string) => {
+    const { run, disabled }: { run: () => void; disabled?: boolean } = repoCommands[command];
+    return { disabled, title: shortcuts.hint(title, command), onClick: run };
+  };
+
+  const selectedMenu = selectedCommit.data ? commitMenu(actions, selectedCommit.data) : [];
+
+  const fileItems = (): PaletteItem[] => {
+    if (!status.data) return [];
+    const { staged, unstaged, conflicted } = status.data;
+    const item = (f: StatusFile, label: string, run: () => void) => ({
+      group: `File ${f.path}`,
+      label,
+      run,
+    });
+    const open = (f: StatusFile, side: DiffSide) =>
+      item(f, `Open ${side} changes`, () => {
+        selectWip();
+        setWorkFile({ path: f.path, oldPath: f.oldPath, side });
+      });
+    const stage = (f: StatusFile) => () =>
+      void run("Staging", () => commands.stageFiles(id, [f.path]));
+    return [
+      ...conflicted.flatMap((f) => [open(f, "unstaged"), item(f, "Mark resolved", stage(f))]),
+      ...unstaged.flatMap((f) => [
+        open(f, "unstaged"),
+        item(f, "Stage", stage(f)),
+        item(f, "Discard", () => void run("Discarding", () => commands.discardFiles(id, [f]))),
+        item(
+          f,
+          "Stash",
+          () =>
+            void run(
+              "Stashing",
+              () =>
+                commands.stashPush(id, {
+                  paths: [f.path],
+                  includeUntracked: f.status === "untracked",
+                }),
+              { refs: true },
+            ),
+        ),
+        ...(f.status === "untracked"
+          ? [
+              item(
+                f,
+                "Ignore",
+                () => void run("Ignoring", () => commands.ignorePath(id, ignorePattern(f.path))),
+              ),
+            ]
+          : []),
+      ]),
+      ...staged.flatMap((f) => [
+        open(f, "staged"),
+        item(
+          f,
+          "Unstage",
+          () =>
+            void run("Unstaging", () =>
+              commands.unstageFiles(id, f.oldPath ? [f.path, f.oldPath] : [f.path]),
+            ),
+        ),
+      ]),
+    ];
+  };
+
+  useImperativeHandle(ref, () => ({
+    commands: () => {
+      const selected: CommandMap = {};
+      for (const item of wip ? [] : selectedMenu)
+        if (item !== "separator" && item.command)
+          selected[item.command] = write(!item.disabled, item.onSelect);
+      return {
+        ...repoCommands,
+        ...selected,
+        "repo.search": {
+          run: () => {
+            searchInput.current?.focus();
+            searchInput.current?.select();
+          },
+        },
+        // From elsewhere, show what would be committed first.
+        "changes.commit": write(status.data, () => (wip ? draft.current?.commit() : selectWip())),
+        "changes.amend": write(status.data && refs.data?.headOid, () => {
+          selectWip();
+          draft.current?.toggleAmend();
+        }),
+      };
+    },
+    more: () =>
+      busy !== null
+        ? []
+        : [
+            ...(profiles.data ?? [])
+              .filter((p) => p.id !== currentProfile?.id)
+              .map((p) => ({
+                group: "Profile",
+                label: `Use profile ${p.label}`,
+                run: () => void chooseProfile(p.id),
+              })),
+            ...(currentProfile
+              ? [
+                  {
+                    group: "Profile",
+                    label: "Use no profile",
+                    run: () => void chooseProfile(null),
+                  },
+                ]
+              : []),
+            ...fileItems(),
+            ...(refs.data?.stashes ?? []).flatMap((s) =>
+              (["apply", "pop", "drop"] as const).map((action) => ({
+                group: `Stash ${s.message}`,
+                label: { apply: "Apply", pop: "Pop", drop: "Drop" }[action],
+                run: () => void stashAction(s, action),
+              })),
+            ),
+            ...refPaletteItems(actions),
+          ],
+  }));
 
   return (
     <div className="repo" style={{ display: active ? undefined : "none" }}>
       <header className="toolbar">
         <span className="toolbar-group">
           <button
-            disabled={busy !== null || !undo.data?.undo}
-            title={undo.data?.undo ? `Undo: ${undo.data.undo.label} (Ctrl+Z)` : "Nothing to undo"}
-            onClick={() => void step(false)}
+            {...tool(
+              "repo.undo",
+              undo.data?.undo ? `Undo: ${undo.data.undo.label}` : "Nothing to undo",
+            )}
           >
             ↶ Undo
           </button>
           <button
-            disabled={busy !== null || !undo.data?.redo}
-            title={undo.data?.redo ? `Redo: ${undo.data.redo.label} (Ctrl+Y)` : "Nothing to redo"}
-            onClick={() => void step(true)}
+            {...tool(
+              "repo.redo",
+              undo.data?.redo ? `Redo: ${undo.data.redo.label}` : "Nothing to redo",
+            )}
           >
             ↷ Redo
           </button>
         </span>
-        <button
-          onClick={() => {
-            setReload((r) => r + 1);
-            setWorkTick((t) => t + 1);
-          }}
-          title="Reload refs, graph and status (F5)"
-        >
-          ⟳ Refresh
-        </button>
+        <button {...tool("repo.refresh", "Reload refs, graph and status")}>⟳ Refresh</button>
         <span className="toolbar-group">
-          <button
-            disabled={busy !== null || !hasRemotes}
-            title="Fetch all remotes"
-            onClick={() => void fetchRemote(actions, null)}
-          >
-            Fetch
-          </button>
+          <button {...tool("repo.fetch", "Fetch all remotes")}>Fetch</button>
           <span className="split-button">
             <button
-              disabled={busy !== null || !headBranch?.upstream || headBranch.upstream.gone}
-              title={
+              {...tool(
+                "repo.pull",
                 headBranch?.upstream
                   ? `Pull ${headBranch.upstream.name} (${PULL_LABELS[pullMode].toLowerCase()})`
-                  : "The current branch has no upstream"
-              }
-              onClick={() => void pull(actions, pullMode)}
+                  : "The current branch has no upstream",
+              )}
             >
               Pull
             </button>
@@ -519,13 +746,12 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
             </select>
           </span>
           <button
-            disabled={busy !== null || !hasRemotes || !headBranch}
-            title={
+            {...tool(
+              "repo.push",
               headBranch?.upstream && !headBranch.upstream.gone
                 ? `Push to ${headBranch.upstream.name}`
-                : "Push the current branch"
-            }
-            onClick={() => headBranch && void pushBranch(actions, headBranch)}
+                : "Push the current branch",
+            )}
           >
             Push
             {headBranch?.upstream && headBranch.upstream.ahead > 0
@@ -533,40 +759,12 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
               : ""}
           </button>
         </span>
-        <button
-          disabled={busy !== null || !refs.data?.headOid}
-          title="Create a branch at HEAD"
-          onClick={() =>
-            refs.data?.headOid &&
-            setDialog({
-              kind: "createBranch",
-              start: refs.data.headOid,
-              label: `HEAD (${refs.data.headBranch ?? shortOid(refs.data.headOid)})`,
-            })
-          }
-        >
-          Branch
-        </button>
+        <button {...tool("branch.create", "Create a branch at HEAD")}>Branch</button>
         <span className="toolbar-group">
-          <button
-            disabled={busy !== null || changes === 0}
-            title="Stash all changes, including untracked files"
-            onClick={() =>
-              run("Stashing", () => commands.stashPush(id, { includeUntracked: true }), {
-                refs: true,
-                success: () => "Stashed changes",
-              })
-            }
-          >
+          <button {...tool("changes.stash", "Stash all changes, including untracked files")}>
             Stash
           </button>
-          <button
-            disabled={busy !== null || !refs.data?.stashes.length}
-            title="Apply and drop the newest stash"
-            onClick={() => refs.data && void stashAction(refs.data.stashes[0], "pop")}
-          >
-            Pop
-          </button>
+          <button {...tool("changes.pop", "Apply and drop the newest stash")}>Pop</button>
         </span>
         <span className="toolbar-group">
           {(
@@ -593,10 +791,7 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
               {options.soloRefs.length > 0 && options.hiddenRefs.length > 0 && " · "}
               {options.hiddenRefs.length > 0 && `Hidden ${options.hiddenRefs.length}`}
             </span>
-            <button
-              className="link"
-              onClick={() => setOptions({ ...options, soloRefs: [], hiddenRefs: [] })}
-            >
+            <button className="link" onClick={repoCommands["view.reset"].run}>
               Reset
             </button>
           </span>
@@ -607,8 +802,9 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
             value={query}
             onChange={(e) => setQuery(e.currentTarget.value)}
             onKeyDown={onSearchKey}
-            placeholder="Search commits (Ctrl+F): text, author: message: file: change: commit: before: after: @me"
+            placeholder="Search commits: text, author: message: file: change: commit: before: after: @me"
             aria-label="Search commits"
+            title={shortcuts.hint("Search commits", "repo.search")}
           />
           {search && search.hits.length > 0 && (
             <>
@@ -759,6 +955,7 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
           // Stays mounted while hidden so a commit message draft survives.
           <div className="details-wip" style={{ display: wip ? undefined : "none" }}>
             <WorkingPanel
+              ref={draft}
               sessionId={id}
               status={status.data}
               busy={busy !== null}

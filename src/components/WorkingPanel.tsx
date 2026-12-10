@@ -1,6 +1,7 @@
-import { KeyboardEvent, useState } from "react";
+import { useImperativeHandle, useState, type Ref } from "react";
 import { commands } from "../bindings";
 import { shortOid, splitPath } from "../lib/format";
+import { useShortcuts } from "../lib/shortcuts";
 import type { DiffSide, Run, StatusFile, WorkingStatus } from "../lib/types";
 
 const SUMMARY_SOFT = 50;
@@ -24,7 +25,14 @@ export interface WorkingFile {
   side: DiffSide;
 }
 
+/** What commands can do to the commit draft. */
+export interface CommitDraft {
+  commit: () => void;
+  toggleAmend: () => void;
+}
+
 interface Props {
+  ref: Ref<CommitDraft>;
   sessionId: number;
   status: WorkingStatus;
   busy: boolean;
@@ -38,7 +46,7 @@ interface Props {
 export const ignorePattern = (path: string) => "/" + path.replace(/[*?[\]\\]/g, "\\$&");
 
 export function WorkingPanel(props: Props) {
-  const { sessionId, status, busy, run, open, onOpen, onCommitted } = props;
+  const { ref, sessionId, status, busy, run, open, onOpen, onCommitted } = props;
   const [summary, setSummary] = useState("");
   const [body, setBody] = useState("");
   const [amend, setAmend] = useState(false);
@@ -88,12 +96,11 @@ export function WorkingPanel(props: Props) {
     onCommitted(result.oid);
   };
 
-  const onKey = (e: KeyboardEvent) => {
-    if (e.key === "Enter" && e.ctrlKey) {
-      e.preventDefault();
-      void commit();
-    }
-  };
+  useImperativeHandle(ref, () => ({
+    commit: () => void commit(),
+    toggleAmend: () => void toggleAmend(!amend),
+  }));
+  const shortcuts = useShortcuts();
 
   const stage = (paths: string[]) => run("Staging", () => commands.stageFiles(sessionId, paths));
   const unstage = (paths: string[]) =>
@@ -253,7 +260,6 @@ export function WorkingPanel(props: Props) {
           <input
             value={summary}
             onChange={(e) => setSummary(e.currentTarget.value.replace(/\n/g, " "))}
-            onKeyDown={onKey}
             placeholder="Summary"
             aria-label="Commit summary"
           />
@@ -267,7 +273,6 @@ export function WorkingPanel(props: Props) {
         <textarea
           value={body}
           onChange={(e) => setBody(e.currentTarget.value)}
-          onKeyDown={onKey}
           placeholder="Description"
           aria-label="Commit description"
           rows={5}
@@ -295,7 +300,12 @@ export function WorkingPanel(props: Props) {
             Sign off
           </label>
         </div>
-        <button type="submit" className="primary" disabled={!canCommit} title="Ctrl+Enter">
+        <button
+          type="submit"
+          className="primary"
+          disabled={!canCommit}
+          title={shortcuts.text("changes.commit")}
+        >
           {amend
             ? "Amend previous commit"
             : staged.length === 0

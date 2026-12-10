@@ -11,7 +11,7 @@ interface Props {
   onOpened: (repo: OpenedRepo) => void;
 }
 
-const pickFolder = async (title: string) => {
+export const pickFolder = async (title: string) => {
   const dir = await open({ directory: true, title });
   return typeof dir === "string" ? dir : null;
 };

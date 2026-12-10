@@ -5,7 +5,7 @@
 ```
 ┌──────────────────────── WebView2 (React + TS) ───────────────────────┐
 │ UI components ─ useAsync data hooks ─ component state                 │
-│ Canvas graph · CodeMirror 6 diff/merge · xterm.js terminal · cmdk     │
+│ Canvas graph · CodeMirror 6 diff/merge · xterm.js terminal            │
 └───────────────▲──────────────────────────────┬────────────────────────┘
                 │ events / channels            │ typed commands (tauri-specta)
 ┌───────────────┴──────────────────────────────▼────────────────────────┐
@@ -310,6 +310,21 @@ picks up any Git changes made in the terminal.
   Supports track/untrack patterns, lock/unlock (`git lfs locks --json`),
   pointer-aware diffs, and an LFS indicator in the status bar.
 
+## Command palette and shortcuts
+
+- `src/lib/shortcuts.ts` lists every command that can have a shortcut, with
+  its default keys. Changed shortcuts are kept in `localStorage`. Giving a
+  key to one command takes it from any other.
+- `App` has the only shortcut listener. It looks the key up and runs the
+  matching app command, or the one the active `RepoView` provides through its
+  `RepoHandle`. Toolbar buttons use the same command definitions.
+- Shortcuts are off while a dialog or menu is open. Undo and cursor keys stay
+  with the text field that has focus.
+- The palette also lists the context-menu actions of every branch, tag and
+  remote, plus files, stashes, profiles, tabs and recent repositories. These
+  have no shortcut of their own. A large repository has thousands, so only
+  the best 100 matches are rendered.
+
 ## IPC and frontend state
 
 - Commands and types are generated with `tauri-specta`. Errors are a typed
@@ -323,11 +338,10 @@ picks up any Git changes made in the terminal.
 - Writes go through one `run(label, fn)` helper in the repo view. It
   disables write buttons while busy, reports failures as toasts with git's
   stderr (including hook output), and bumps the refresh counters afterward.
-  Discards and stash drops ask for confirmation through the dialog plugin.
 - UI state (selection, open tabs, search) is React component state. Settings
   (recent repos) are persisted by Rust to Tauri's app config directory
   (`%APPDATA%\dev.trellis.app\settings.json`); per-viewer view preferences
-  (diff layout, graph width) use `localStorage`.
+  (diff layout, graph width, shortcuts) use `localStorage`.
 - Network operations (clone, fetch, pull, push) take an op id chosen by the
   frontend and a `Channel<Progress>`. The command resolves when git exits;
   meanwhile the UI shows the parsed progress with a Cancel button that calls

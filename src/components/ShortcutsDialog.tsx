@@ -1,14 +1,12 @@
 import { KeyboardEvent, useState } from "react";
+import { COMMAND_IDS, COMMANDS, type CommandId } from "../lib/commands";
 import {
   bind,
-  COMMAND_IDS,
-  COMMANDS,
   isBindable,
   keyOf,
   resetAllShortcuts,
   resetShortcut,
   useShortcuts,
-  type CommandId,
 } from "../lib/shortcuts";
 import { Modal } from "./Modal";
 

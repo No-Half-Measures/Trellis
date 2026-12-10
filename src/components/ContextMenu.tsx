@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
-import type { CommandId } from "../lib/shortcuts";
+import type { CommandId } from "../lib/commands";
 
 export type MenuItem =
   | {

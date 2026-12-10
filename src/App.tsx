@@ -10,11 +10,10 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { pickFolder, Welcome } from "./components/Welcome";
 import type { OpenedRepo, Preferences } from "./lib/types";
+import { COMMAND_IDS, COMMANDS } from "./lib/commands";
 import { errorMessage, samePath } from "./lib/format";
 import {
-  COMMAND_IDS,
   commandFor,
-  COMMANDS,
   editsText,
   isReload,
   keyOf,

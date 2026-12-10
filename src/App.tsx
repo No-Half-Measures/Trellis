@@ -15,6 +15,7 @@ import {
   editsText,
   isReload,
   keyOf,
+  TERMINAL_COMMANDS,
   useShortcuts,
   type CommandMap,
   type PaletteItem,
@@ -137,6 +138,8 @@ export default function App() {
       const id = commandFor(key);
       if (!id || editsText(e, key) || document.querySelector(".modal-backdrop, .context-menu"))
         return;
+      const inTerminal = e.target instanceof Element && e.target.closest(".terminal-screen");
+      if (inTerminal && !TERMINAL_COMMANDS.includes(id)) return;
       e.preventDefault();
       const command = allCommands()[id];
       if (command && !command.disabled && !e.repeat) command.run();

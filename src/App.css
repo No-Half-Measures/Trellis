@@ -1556,6 +1556,49 @@ p.small {
   min-width: 120px;
 }
 
+.terminal-dock {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  max-height: 80%;
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.terminal-resize {
+  position: absolute;
+  top: -4px;
+  right: 0;
+  left: 0;
+  z-index: 3;
+  height: 7px;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.terminal-head,
+.terminal-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.terminal-head {
+  padding: 5px 8px;
+}
+
+.terminal-actions {
+  margin-left: auto;
+}
+
+.terminal-screen {
+  flex: 1;
+  min-height: 0;
+  margin: 0 0 4px 8px;
+  overflow: hidden;
+}
+
 .profile-button {
   flex: none;
   max-width: 180px;

@@ -39,6 +39,7 @@ struct AppState {
     /// Cancel tokens of running network operations, by frontend-chosen id.
     ops: Mutex<HashMap<u32, Cancel>>,
     helper: Arc<HelperServer>,
+    terminals: Mutex<HashMap<u32, pty::Terminal>>,
 }
 
 /// Runs the helper if git started this process as one; see [`helper`].
@@ -486,6 +487,109 @@ session_command!(undo_state() -> UndoState, |s| Ok::<_, git_core::Error>(s.undo_
 session_command!(undo() -> String, |s| s.undo());
 session_command!(redo() -> String, |s| s.redo());
 
+#[derive(Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+struct TerminalShell {
+    id: String,
+    name: String,
+}
+
+#[derive(Clone, Serialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum TerminalEvent {
+    /// Must be acknowledged with `terminal_ack`.
+    Output {
+        data: String,
+    },
+    Exit {
+        code: u32,
+    },
+}
+
+/// Installed shells, the default first.
+#[tauri::command]
+#[specta::specta]
+async fn terminal_shells() -> Result<Vec<TerminalShell>, IpcError> {
+    blocking(|| {
+        Ok(pty::shells()
+            .into_iter()
+            .map(|s| TerminalShell {
+                id: s.id.into(),
+                name: s.name.into(),
+            })
+            .collect())
+    })
+    .await
+}
+
+/// Starts `shell` in the repository's folder and returns the terminal's id.
+#[tauri::command]
+#[specta::specta]
+async fn terminal_open(
+    app: tauri::AppHandle,
+    session_id: u32,
+    shell: String,
+    cols: u16,
+    rows: u16,
+    on_event: Channel<TerminalEvent>,
+) -> Result<u32, IpcError> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let session = state.session(session_id)?;
+        let shell = pty::shells()
+            .into_iter()
+            .find(|s| s.id == shell)
+            .ok_or_else(|| IpcError::internal(format!("{shell} is not installed")))?;
+        let terminal = pty::Terminal::spawn(&shell, session.dir(), cols, rows, move |event| {
+            let _ = on_event.send(match event {
+                pty::Event::Output(data) => TerminalEvent::Output { data },
+                pty::Event::Exit(code) => TerminalEvent::Exit { code },
+            });
+        })?;
+        let id = state.next_id.fetch_add(1, Ordering::Relaxed);
+        state
+            .terminals
+            .lock()
+            .expect("terminals lock")
+            .insert(id, terminal);
+        Ok(id)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+fn terminal_write(state: State<'_>, id: u32, data: String) {
+    if let Some(t) = state.terminals.lock().expect("terminals lock").get(&id) {
+        t.write(data);
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+fn terminal_resize(state: State<'_>, id: u32, cols: u16, rows: u16) -> Result<(), IpcError> {
+    if let Some(t) = state.terminals.lock().expect("terminals lock").get(&id) {
+        t.resize(cols, rows)?;
+    }
+    Ok(())
+}
+
+/// Reports that `chunks` output events have been shown.
+#[tauri::command]
+#[specta::specta]
+fn terminal_ack(state: State<'_>, id: u32, chunks: u32) {
+    if let Some(t) = state.terminals.lock().expect("terminals lock").get(&id) {
+        t.ack(chunks);
+    }
+}
+
+/// Ends the shell if it is still running.
+#[tauri::command]
+#[specta::specta]
+fn terminal_close(state: State<'_>, id: u32) {
+    state.terminals.lock().expect("terminals lock").remove(&id);
+}
+
 fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
         .events(collect_events![
@@ -550,6 +654,12 @@ fn specta_builder() -> Builder<tauri::Wry> {
             undo_state,
             undo,
             redo,
+            terminal_shells,
+            terminal_open,
+            terminal_write,
+            terminal_resize,
+            terminal_ack,
+            terminal_close,
             cancel_op,
             helper_reply,
             remotes,
@@ -608,6 +718,7 @@ pub fn run() {
                 settings: Settings::load(&config_dir),
                 ops: Mutex::default(),
                 helper,
+                terminals: Mutex::default(),
             });
             Ok(())
         })

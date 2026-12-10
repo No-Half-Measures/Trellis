@@ -25,8 +25,7 @@
         .git directory  ◄──────────── system git (Git for Windows ≥ 2.40)
 ```
 
-`crates/git-core`, `crates/graph` and `src-tauri` exist so far. The other
-crates are added in the phase that needs them.
+`crates/hosting` does not exist yet; phase 7 adds it.
 
 ## Process and crate layout
 
@@ -294,10 +293,21 @@ come with phase 7.
 
 ## Terminal
 
-`portable-pty` (ConPTY) in `crates/pty`, rendered with `xterm.js` in the
-bottom dock. It starts in the repo root with the user's shell (pwsh, Git
-Bash or cmd, configurable). Output flows over a Tauri channel. The watcher
-picks up any Git changes made in the terminal.
+`crates/pty` runs a shell in a pseudo console (ConPTY, via `portable-pty`),
+and `TerminalPanel` renders it with `xterm.js` in a dock below the graph.
+
+- Each repository tab has at most one terminal, started in the repo root.
+  Hiding the dock keeps the shell running; closing it or the tab ends it.
+- The shells offered are the installed ones out of PowerShell 7, Windows
+  PowerShell, Git Bash and cmd. The last choice is remembered.
+- Output flows over a Tauri channel. The frontend acknowledges chunks once
+  xterm has processed them, and the backend stops reading at 64 unprocessed
+  chunks, which pauses a command that floods the terminal.
+- The terminal gets every key except the shortcuts in `TERMINAL_COMMANDS`
+  (palette, switching tabs, hiding the terminal).
+- Commands typed there are outside the app's control: they are not in the
+  undo log, and use Git's own identity rather than the selected profile. The
+  watcher picks up the changes they make.
 
 ## Submodules, worktrees, LFS
 

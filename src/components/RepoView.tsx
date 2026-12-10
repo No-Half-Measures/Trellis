@@ -62,6 +62,7 @@ import { OP_NAMES, OpBanner } from "./OpBanner";
 import { ProfilesDialog } from "./ProfilesDialog";
 import { RepoDialog, type DialogSpec } from "./RepoDialog";
 import { Sidebar } from "./Sidebar";
+import { TerminalPanel } from "./TerminalPanel";
 import { Toasts, useToasts } from "./Toasts";
 import { WorkingDiffView } from "./WorkingDiffView";
 import { ignorePattern, WorkingFile, WorkingPanel, type CommitDraft } from "./WorkingPanel";
@@ -131,6 +132,8 @@ export function RepoView({ ref, repo, active }: Props) {
   const [network, setNetwork] = useState<NetworkOp | null>(null);
   const [pullMode, setPullMode] = useState(pullModePref);
 
+  /** A hidden terminal keeps its shell running. */
+  const [terminal, setTerminal] = useState<"closed" | "open" | "hidden">("closed");
   const [profilesOpen, setProfilesOpen] = useState(false);
   const [profileTick, setProfileTick] = useState(0);
 
@@ -558,6 +561,7 @@ export function RepoView({ ref, repo, active }: Props) {
       () => void controlOp("skip"),
     ),
     "op.abort": write(opKind, () => void controlOp("abort")),
+    "view.terminal": { run: () => setTerminal(terminal === "open" ? "hidden" : "open") },
     "view.remotes": toggleView("hideRemotes"),
     "view.tags": toggleView("hideTags"),
     "view.stashes": toggleView("hideStashes"),
@@ -766,6 +770,7 @@ export function RepoView({ ref, repo, active }: Props) {
           </button>
           <button {...tool("changes.pop", "Apply and drop the newest stash")}>Pop</button>
         </span>
+        <button {...tool("view.terminal", "Show or hide the terminal")}>Terminal</button>
         <span className="toolbar-group">
           {(
             [
@@ -948,6 +953,14 @@ export function RepoView({ ref, repo, active }: Props) {
             />
           )}
         </div>
+        {terminal !== "closed" && (
+          <TerminalPanel
+            sessionId={id}
+            visible={terminal === "open"}
+            onHide={() => setTerminal("hidden")}
+            onClose={() => setTerminal("closed")}
+          />
+        )}
       </main>
 
       <aside className="details">

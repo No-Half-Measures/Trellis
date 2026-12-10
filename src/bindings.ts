@@ -63,6 +63,16 @@ export const commands = {
 	undoState: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<UndoState_Serialize>("undo_state", { sessionId }, options),
 	undo: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<string>("undo", { sessionId }, options),
 	redo: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<string>("redo", { sessionId }, options),
+	/**  Installed shells, the default first. */
+	terminalShells: (options?: InvokeOptions) => __TAURI_INVOKE<TerminalShell[]>("terminal_shells", undefined, options),
+	/**  Starts `shell` in the repository's folder and returns the terminal's id. */
+	terminalOpen: (sessionId: number, shell: string, cols: number, rows: number, onEvent: Channel<TerminalEvent>, options?: InvokeOptions) => __TAURI_INVOKE<number>("terminal_open", { sessionId, shell, cols, rows, onEvent }, options),
+	terminalWrite: (id: number, data: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("terminal_write", { id, data }, options),
+	terminalResize: (id: number, cols: number, rows: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("terminal_resize", { id, cols, rows }, options),
+	/**  Reports that `chunks` output events have been shown. */
+	terminalAck: (id: number, chunks: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("terminal_ack", { id, chunks }, options),
+	/**  Ends the shell if it is still running. */
+	terminalClose: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("terminal_close", { id }, options),
 	/**  Cancels the network operation `op_id`, if it is still running. */
 	cancelOp: (opId: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("cancel_op", { opId }, options),
 	/**  Answers an `AskpassPrompt` or `EditRequest`; `None` cancels it. */
@@ -838,6 +848,15 @@ export type StatusFile_Serialize = {
 	/**  Source path of a rename or copy. */
 	oldPath: string | null,
 	status: FileStatus,
+};
+
+export type TerminalEvent = 
+/**  Must be acknowledged with `terminal_ack`. */
+{ kind: "output"; data: string } | { kind: "exit"; code: number };
+
+export type TerminalShell = {
+	id: string,
+	name: string,
 };
 
 export type UndoEntry = {

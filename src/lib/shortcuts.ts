@@ -52,6 +52,7 @@ export const COMMANDS = {
   "op.continue": command("Operation", "Continue merge, rebase, cherry-pick or revert"),
   "op.skip": command("Operation", "Skip this commit"),
   "op.abort": command("Operation", "Abort…"),
+  "view.terminal": command("View", "Show or hide terminal", "Ctrl+`"),
   "view.remotes": command("View", "Show or hide remote branches"),
   "view.tags": command("View", "Show or hide tags"),
   "view.stashes": command("View", "Show or hide stashes"),
@@ -68,6 +69,14 @@ export const COMMANDS = {
 
 export type CommandId = keyof typeof COMMANDS;
 export const COMMAND_IDS = Object.keys(COMMANDS) as CommandId[];
+
+/** Commands whose shortcuts work in the terminal; it gets all other keys. */
+export const TERMINAL_COMMANDS: CommandId[] = [
+  "app.palette",
+  "app.nextTab",
+  "app.previousTab",
+  "view.terminal",
+];
 
 /** The commands available right now. */
 export type CommandMap = Partial<Record<CommandId, { run: () => void; disabled?: boolean }>>;

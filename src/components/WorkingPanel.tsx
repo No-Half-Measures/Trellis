@@ -1,6 +1,7 @@
 import { useImperativeHandle, useState, type Ref } from "react";
 import { commands } from "../bindings";
 import { shortOid, splitPath } from "../lib/format";
+import { listKeys } from "../lib/listKeys";
 import { useShortcuts } from "../lib/shortcuts";
 import type { DiffSide, Run, StatusFile, WorkingStatus } from "../lib/types";
 
@@ -111,7 +112,7 @@ export function WorkingPanel(props: Props) {
   const discard = (files: StatusFile[]) =>
     run("Discarding", () => commands.discardFiles(sessionId, files));
 
-  const fileRow = (f: StatusFile, side: DiffSide, actions: React.ReactNode) => {
+  const fileRow = (f: StatusFile, side: DiffSide, i: number, actions: React.ReactNode) => {
     const [dir, name] = splitPath(f.path);
     const [letter, cls] = STATUS[f.status];
     const selected = open?.path === f.path && open.side === side;
@@ -122,15 +123,19 @@ export function WorkingPanel(props: Props) {
         title={f.oldPath ? `${f.oldPath} → ${f.path}` : f.path}
         onClick={() => onOpen({ path: f.path, oldPath: f.oldPath, side })}
       >
-        <span className={`status ${cls}`} title={f.status}>
+        <span className={`status ${cls}`} title={f.status} role="img" aria-label={f.status}>
           {letter}
         </span>
-        <span className="file-path">
+        <button
+          className="row-button file-path"
+          tabIndex={i === 0 ? 0 : -1}
+          aria-current={selected || undefined}
+        >
           <bdi>
             <span className="muted">{dir}</span>
             {name}
           </bdi>
-        </span>
+        </button>
         <span className="file-actions" onClick={(e) => e.stopPropagation()}>
           {actions}
         </span>
@@ -149,11 +154,12 @@ export function WorkingPanel(props: Props) {
             <p className="muted small">
               Click a file to resolve it here, or fix it in your editor and mark it resolved.
             </p>
-            <ul className="file-list">
-              {conflicted.map((f) =>
+            <ul className="file-list" onKeyDown={listKeys(".file-path")}>
+              {conflicted.map((f, i) =>
                 fileRow(
                   f,
                   "unstaged",
+                  i,
                   <button disabled={busy} onClick={() => stage([f.path])}>
                     Mark resolved
                   </button>,
@@ -179,11 +185,12 @@ export function WorkingPanel(props: Props) {
             </span>
           </h4>
           {unstaged.length === 0 && <p className="muted small">No unstaged changes.</p>}
-          <ul className="file-list">
-            {unstaged.map((f) =>
+          <ul className="file-list" onKeyDown={listKeys(".file-path")}>
+            {unstaged.map((f, i) =>
               fileRow(
                 f,
                 "unstaged",
+                i,
                 <>
                   {f.status === "untracked" && (
                     <button
@@ -247,11 +254,12 @@ export function WorkingPanel(props: Props) {
             </span>
           </h4>
           {staged.length === 0 && <p className="muted small">Nothing staged.</p>}
-          <ul className="file-list">
-            {staged.map((f) =>
+          <ul className="file-list" onKeyDown={listKeys(".file-path")}>
+            {staged.map((f, i) =>
               fileRow(
                 f,
                 "staged",
+                i,
                 <button
                   disabled={busy}
                   onClick={() => unstage(f.oldPath ? [f.path, f.oldPath] : [f.path])}

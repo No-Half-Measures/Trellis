@@ -519,7 +519,7 @@ export function RepoView(props: Props) {
   useEffect(() => {
     if (!active || !(file || workFile)) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || document.querySelector(".modal-backdrop, .context-menu")) return;
       setFile(null);
       setWorkFile(null);
     };
@@ -932,10 +932,14 @@ export function RepoView(props: Props) {
               <span className="muted">
                 {search.index + 1}/{search.hits.length}
               </span>
-              <button onClick={() => stepSearch(-1)} title="Previous (Shift+Enter)">
+              <button
+                onClick={() => stepSearch(-1)}
+                title="Previous (Shift+Enter)"
+                aria-label="Previous match"
+              >
                 ↑
               </button>
-              <button onClick={() => stepSearch(1)} title="Next (Enter)">
+              <button onClick={() => stepSearch(1)} title="Next (Enter)" aria-label="Next match">
                 ↓
               </button>
             </>
@@ -1108,7 +1112,7 @@ export function RepoView(props: Props) {
         )}
       </main>
 
-      <aside className="details">
+      <aside className="details" aria-label="Details">
         {status.data && (
           // Stays mounted while hidden so a commit message draft survives.
           <div className="details-wip" style={{ display: wip ? undefined : "none" }}>
@@ -1158,7 +1162,11 @@ export function RepoView(props: Props) {
           </button>
         </div>
       ) : (
-        busy && <div className="busy">{busy}…</div>
+        busy && (
+          <div className="busy" role="status">
+            {busy}…
+          </div>
+        )
       )}
       <Toasts toasts={toasts} onDismiss={dismiss} />
       {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}

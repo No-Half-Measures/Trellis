@@ -116,6 +116,16 @@ editing, Cloud Patches, deep links to cloud services, Team View.
 - **Undo:** `Ctrl+Z` outside text fields undoes the last Git action and shows
   a toast describing what was undone.
 
+## Accessibility
+
+- Every action works from the keyboard; only resizing panels needs a mouse.
+  Lists are one tab stop,
+  arrow keys move inside them, and the menu key or `Shift+F10` opens the
+  context menu, which also has what dragging does.
+- Text has a contrast of at least 4.5:1 in both themes, on every background
+  it is used on. State is never shown by color alone.
+- Dialogs keep the focus and give it back when they close.
+
 ## Safety rules
 
 - Force push is always `--force-with-lease --force-if-includes`.

@@ -11,6 +11,7 @@ import {
   type ActionContext,
 } from "../lib/repoActions";
 import type { BranchRef, HostedRepo, MergeMode, Remote, ResetMode } from "../lib/types";
+import { Modal } from "./Modal";
 
 export type DialogSpec =
   | { kind: "createBranch"; start: string; label: string }
@@ -603,14 +604,8 @@ export function RepoDialog({ ctx, spec, onClose }: Props) {
   }
 
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <form
-        className="modal"
-        role="dialog"
-        aria-label={title}
-        onSubmit={submit}
-        onKeyDown={(e) => e.key === "Escape" && onClose()}
-      >
+    <Modal label={title} onClose={onClose}>
+      <form onSubmit={submit}>
         <h3>{title}</h3>
         {body}
         <div className="modal-actions">
@@ -622,6 +617,6 @@ export function RepoDialog({ ctx, spec, onClose }: Props) {
           </button>
         </div>
       </form>
-    </div>
+    </Modal>
   );
 }

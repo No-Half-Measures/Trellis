@@ -1,4 +1,4 @@
-import { FormEvent, KeyboardEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { commands, events, type EditRequest } from "../bindings";
 import {
   canReorder,
@@ -9,6 +9,7 @@ import {
   TODO_ACTIONS,
   type TodoLine,
 } from "../lib/todo";
+import { Modal } from "./Modal";
 
 /** Shows what git opened its editor for (a rebase todo list or a message). */
 export function EditorDialog() {
@@ -47,13 +48,6 @@ interface EditorProps {
   onDone: (text: string | null) => void;
 }
 
-const onEscape = (cancel: () => void) => (e: KeyboardEvent) => {
-  if (e.key === "Escape") {
-    e.preventDefault();
-    cancel();
-  }
-};
-
 function TodoEditor({ content, onDone }: EditorProps) {
   const [todo] = useState(() => parseTodo(content));
   const [lines, setLines] = useState<TodoLine[]>(todo.lines);
@@ -77,14 +71,8 @@ function TodoEditor({ content, onDone }: EditorProps) {
   };
 
   return (
-    <div className="modal-backdrop">
-      <form
-        className="modal todo-editor"
-        role="dialog"
-        aria-label="Interactive rebase"
-        onSubmit={submit}
-        onKeyDown={onEscape(() => onDone(null))}
-      >
+    <Modal label="Interactive rebase" className="todo-editor" onClose={() => onDone(null)} sticky>
+      <form onSubmit={submit}>
         <h3>Interactive rebase</h3>
         <p className="muted">
           {todo.comments[0] ?? ""}
@@ -159,7 +147,7 @@ function TodoEditor({ content, onDone }: EditorProps) {
           </button>
         </div>
       </form>
-    </div>
+    </Modal>
   );
 }
 
@@ -174,17 +162,12 @@ function MessageEditor({ content, onDone }: EditorProps) {
   };
 
   return (
-    <div className="modal-backdrop">
-      <form
-        className="modal message-editor"
-        role="dialog"
-        aria-label="Commit message"
-        onSubmit={submit}
-        onKeyDown={onEscape(() => onDone(null))}
-      >
+    <Modal label="Commit message" className="message-editor" onClose={() => onDone(null)} sticky>
+      <form onSubmit={submit}>
         <h3>Commit message</h3>
         <textarea
           autoFocus
+          aria-label="Commit message"
           rows={8}
           value={message}
           spellCheck={false}
@@ -205,6 +188,6 @@ function MessageEditor({ content, onDone }: EditorProps) {
           </button>
         </div>
       </form>
-    </div>
+    </Modal>
   );
 }

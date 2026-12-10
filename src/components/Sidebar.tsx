@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { dropHandlers, startDrag, type DragItem, type DropTarget } from "../lib/dnd";
 import { shortOid } from "../lib/format";
+import { listKeys } from "../lib/listKeys";
 import {
   folderName,
   pullName,
@@ -131,10 +132,14 @@ export function Sidebar(props: Props) {
           <div key={key}>
             <button
               className="tree-folder"
+              tabIndex={-1}
+              aria-expanded={open}
               style={{ paddingLeft: 8 + depth * 12 }}
               onClick={() => toggle(key)}
             >
-              <span className="chevron">{open ? "▾" : "▸"}</span>
+              <span className="chevron" aria-hidden>
+                {open ? "▾" : "▸"}
+              </span>
               {node.name}
             </button>
             {open && renderTree(node.children, section, depth + 1, key0)}
@@ -184,10 +189,14 @@ Tracking ${r.upstream.name}${r.upstream.gone ? " (gone)" : ""}`
               : r.fullName
           }
         >
-          <span className="tree-name">
-            {head && <span className="head-mark">✓ </span>}
+          <RowName>
+            {head && (
+              <span className="head-mark" role="img" aria-label="Checked out:">
+                ✓{" "}
+              </span>
+            )}
             {node.name}
-          </span>
+          </RowName>
           {elsewhere && (
             <span className="tracking muted" title={`Checked out in ${elsewhere.path}`}>
               ⧉
@@ -197,6 +206,7 @@ Tracking ${r.upstream.name}${r.upstream.gone ? " (gone)" : ""}`
           <span className="tree-actions">
             <button
               title={hidden ? "Show in graph" : "Hide from graph"}
+              aria-label={`Hide ${r.name} from graph`}
               aria-pressed={hidden}
               onClick={(e) => {
                 e.stopPropagation();
@@ -207,6 +217,7 @@ Tracking ${r.upstream.name}${r.upstream.gone ? " (gone)" : ""}`
             </button>
             <button
               title={solo ? "Stop soloing" : "Solo: show only soloed refs"}
+              aria-label={`Solo ${r.name}`}
               aria-pressed={solo}
               onClick={(e) => {
                 e.stopPropagation();
@@ -238,8 +249,10 @@ Tracking ${r.upstream.name}${r.upstream.gone ? " (gone)" : ""}`
     return (
       <section className="side-section">
         <div className="side-title-row">
-          <button className="side-title" onClick={() => toggle(key)}>
-            <span className="chevron">{open ? "▾" : "▸"}</span>
+          <button className="side-title" aria-expanded={open} onClick={() => toggle(key)}>
+            <span className="chevron" aria-hidden>
+              {open ? "▾" : "▸"}
+            </span>
             {title}
             <span className="count">{count}</span>
           </button>
@@ -288,9 +301,9 @@ Tracking ${r.upstream.name}${r.upstream.gone ? " (gone)" : ""}`
                 .filter(Boolean)
                 .join("\n")}
             >
-              <span className="tree-name">
+              <RowName>
                 <span className="muted">#{p.number}</span> {p.title}
-              </span>
+              </RowName>
               {p.draft && <span className="tracking muted">draft</span>}
               <StatusBadge status={props.statuses.get(p.headOid)} onOpen={props.onOpenStatus} />
             </div>
@@ -311,14 +324,15 @@ Tracking ${r.upstream.name}${r.upstream.gone ? " (gone)" : ""}`
   };
 
   return (
-    <aside className="sidebar">
+    <aside className="sidebar" aria-label="Branches and more">
       <input
         className="side-filter"
         placeholder="Filter refs"
+        aria-label="Filter refs"
         value={filter}
         onChange={(e) => setFilter(e.currentTarget.value)}
       />
-      <div className="side-scroll">
+      <div className="side-scroll" onKeyDown={listKeys(".side-title, .tree-folder, .tree-name")}>
         {section(
           "local",
           "Local",
@@ -333,8 +347,10 @@ Tracking ${r.upstream.name}${r.upstream.gone ? " (gone)" : ""}`
             const remote = remotes.find((r) => r.name === name);
             return (
               <div key={name}>
-                <div
+                <button
                   className="tree-folder static"
+                  tabIndex={-1}
+                  aria-haspopup="menu"
                   title={remote?.fetchUrl ?? undefined}
                   {...dropHandlers((item, x, y) =>
                     props.onDrop(item, { kind: "remote", name }, x, y),
@@ -345,7 +361,7 @@ Tracking ${r.upstream.name}${r.upstream.gone ? " (gone)" : ""}`
                   }}
                 >
                   ☁ {name}
-                </div>
+                </button>
                 {renderTree(buildTree(items), "remote", 1, `remote/${name}`)}
               </div>
             );
@@ -379,7 +395,7 @@ Tracking ${r.upstream.name}${r.upstream.gone ? " (gone)" : ""}`
               onClick={() => onJump(s.oid)}
               title={s.message}
             >
-              <span className="tree-name">{s.message}</span>
+              <RowName>{s.message}</RowName>
               <span className="tree-actions" onClick={(e) => e.stopPropagation()}>
                 {(["apply", "pop", "drop"] as const).map((action) => (
                   <button
@@ -423,7 +439,7 @@ Tracking ${r.upstream.name}${r.upstream.gone ? " (gone)" : ""}`
                     .filter(Boolean)
                     .join("\n")}
                 >
-                  <span className="tree-name">{s.path}</span>
+                  <RowName>{s.path}</RowName>
                   <span className="tracking muted">
                     {[SUBMODULE_STATE[s.state], dirty && "changes"].filter(Boolean).join(", ") ||
                       shortOid(s.recorded)}
@@ -466,10 +482,14 @@ Tracking ${r.upstream.name}${r.upstream.gone ? " (gone)" : ""}`
                   .filter(Boolean)
                   .join("\n")}
               >
-                <span className="tree-name">
-                  {w.current && <span className="head-mark">✓ </span>}
+                <RowName>
+                  {w.current && (
+                    <span className="head-mark" role="img" aria-label="This worktree:">
+                      ✓{" "}
+                    </span>
+                  )}
                   {folderName(w.path)}
-                </span>
+                </RowName>
                 <span className="tracking muted">
                   {w.missing
                     ? "missing"
@@ -492,6 +512,18 @@ Tracking ${r.upstream.name}${r.upstream.gone ? " (gone)" : ""}`
         )}
       </div>
     </aside>
+  );
+}
+
+/**
+ * A row's name, as a button so that the keyboard reaches the row. Clicks go on
+ * to the row. The arrow keys move here, so it is not a tab stop.
+ */
+function RowName({ children }: { children: React.ReactNode }) {
+  return (
+    <button className="row-button tree-name" tabIndex={-1}>
+      {children}
+    </button>
   );
 }
 

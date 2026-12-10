@@ -37,11 +37,15 @@ export function Toasts({
   toasts: Toast[];
   onDismiss: (id: number) => void;
 }) {
-  if (toasts.length === 0) return null;
+  // Screen readers only announce what is added to an existing region.
   return (
-    <div className="toasts" role="status" aria-live="polite">
+    <div className="toasts" role="log" aria-label="Notifications">
       {toasts.map((t) => (
-        <div key={t.id} className={`toast ${t.kind}`}>
+        <div
+          key={t.id}
+          className={`toast ${t.kind}`}
+          role={t.kind === "error" ? "alert" : undefined}
+        >
           <div className="toast-head">
             <span>{t.text}</span>
             {t.action && (

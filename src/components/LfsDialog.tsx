@@ -4,6 +4,7 @@ import { commands } from "../bindings";
 import { formatSize } from "../lib/format";
 import type { LfsFile, LfsInfo, LfsLock, Run, RunNetwork } from "../lib/types";
 import { useAsync } from "../lib/useAsync";
+import { Modal } from "./Modal";
 
 /** More files than this are only reachable through the filter. */
 const MAX_FILES = 200;
@@ -95,158 +96,151 @@ export function LfsDialog({ sessionId: id, busy, run, runNetwork, onClose }: Pro
   const missing = info?.files.filter((f) => !f.downloaded).length ?? 0;
 
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div
-        className="modal lfs"
-        role="dialog"
-        aria-label="Git LFS"
-        onKeyDown={(e) => e.key === "Escape" && onClose()}
-      >
-        <h3>Git LFS</h3>
-        {error && <p className="error">{error}</p>}
-        {!info && !error && <p className="hint">Loading…</p>}
-        {info?.version === null && (
-          <p>Git LFS is not installed. Get it from git-lfs.com, then reopen this dialog.</p>
-        )}
-        {info?.version && !info.configured && (
-          <p>
-            Git is not set up to use LFS, so large files show up as small pointer files.{" "}
-            <button
-              disabled={busy}
-              onClick={async () => {
-                await run("Setting up LFS", () => commands.lfsInstall(id), {
-                  success: () => "LFS is set up for this repository",
-                });
-                reload();
-              }}
-            >
-              Set up for this repository
-            </button>
-          </p>
-        )}
-        {info?.version && matches && (
-          <div className="lfs-sections">
-            <section>
-              <h4>Tracked patterns</h4>
-              {info.patterns.length === 0 && <p className="muted">No files are stored in LFS.</p>}
-              <ul>
-                {info.patterns.map((p) => (
-                  <li key={`${p.source}:${p.pattern}`}>
-                    <code className="lfs-name">{p.pattern}</code>
-                    {p.lockable && <span className="muted">lockable</span>}
-                    {p.source === ".gitattributes" ? (
-                      <button disabled={busy} onClick={() => void untrack(p.pattern)}>
-                        Untrack
-                      </button>
-                    ) : (
-                      <span className="muted">{p.source}</span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-              <form className="field-row" onSubmit={(e) => void track(e)}>
-                <label className="field">
-                  Track a pattern
-                  <input
-                    autoFocus
-                    value={pattern}
-                    onChange={(e) => setPattern(e.currentTarget.value)}
-                    placeholder="*.psd"
-                    spellCheck={false}
-                  />
-                </label>
-                <label
-                  className="toggle"
-                  title="Keep matching files read-only until you lock them, for files that cannot be merged"
-                >
-                  <input
-                    type="checkbox"
-                    checked={lockable}
-                    onChange={(e) => setLockable(e.currentTarget.checked)}
-                  />
-                  Lockable
-                </label>
-                <button type="submit" disabled={busy || !pattern.trim()}>
-                  Track
-                </button>
-              </form>
-            </section>
-
-            <section>
-              <h4>
-                Files ({info.files.length})
-                {missing > 0 && (
-                  <button disabled={busy} onClick={() => void download()}>
-                    Download {missing} missing
-                  </button>
-                )}
-              </h4>
-              {info.files.length > 0 && (
+    <Modal label="Git LFS" className="lfs" onClose={onClose}>
+      <h3>Git LFS</h3>
+      {error && <p className="error">{error}</p>}
+      {!info && !error && <p className="hint">Loading…</p>}
+      {info?.version === null && (
+        <p>Git LFS is not installed. Get it from git-lfs.com, then reopen this dialog.</p>
+      )}
+      {info?.version && !info.configured && (
+        <p>
+          Git is not set up to use LFS, so large files show up as small pointer files.{" "}
+          <button
+            disabled={busy}
+            onClick={async () => {
+              await run("Setting up LFS", () => commands.lfsInstall(id), {
+                success: () => "LFS is set up for this repository",
+              });
+              reload();
+            }}
+          >
+            Set up for this repository
+          </button>
+        </p>
+      )}
+      {info?.version && matches && (
+        <div className="lfs-sections">
+          <section>
+            <h4>Tracked patterns</h4>
+            {info.patterns.length === 0 && <p className="muted">No files are stored in LFS.</p>}
+            <ul>
+              {info.patterns.map((p) => (
+                <li key={`${p.source}:${p.pattern}`}>
+                  <code className="lfs-name">{p.pattern}</code>
+                  {p.lockable && <span className="muted">lockable</span>}
+                  {p.source === ".gitattributes" ? (
+                    <button disabled={busy} onClick={() => void untrack(p.pattern)}>
+                      Untrack
+                    </button>
+                  ) : (
+                    <span className="muted">{p.source}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <form className="field-row" onSubmit={(e) => void track(e)}>
+              <label className="field">
+                Track a pattern
                 <input
-                  value={filter}
-                  onChange={(e) => setFilter(e.currentTarget.value)}
-                  placeholder="Filter files"
-                  aria-label="Filter LFS files"
+                  autoFocus
+                  value={pattern}
+                  onChange={(e) => setPattern(e.currentTarget.value)}
+                  placeholder="*.psd"
                   spellCheck={false}
                 />
-              )}
-              <ul>
-                {matches.slice(0, MAX_FILES).map((f) => (
-                  <li key={f.path}>
-                    <span className="lfs-name" title={f.path}>
-                      {f.path}
-                    </span>
-                    <span className="muted">
-                      {formatSize(f.size)}
-                      {!f.downloaded && ", not downloaded"}
-                    </span>
-                    <button
-                      disabled={busy || locks?.some((l) => l.path === f.path)}
-                      onClick={() => void lock(f)}
-                    >
-                      Lock
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              {matches.length > MAX_FILES && (
-                <p className="muted">
-                  {matches.length - MAX_FILES} more. Use the filter to find them.
-                </p>
-              )}
-            </section>
+              </label>
+              <label
+                className="toggle"
+                title="Keep matching files read-only until you lock them, for files that cannot be merged"
+              >
+                <input
+                  type="checkbox"
+                  checked={lockable}
+                  onChange={(e) => setLockable(e.currentTarget.checked)}
+                />
+                Lockable
+              </label>
+              <button type="submit" disabled={busy || !pattern.trim()}>
+                Track
+              </button>
+            </form>
+          </section>
 
-            <section>
-              <h4>
-                Locks{locks && ` (${locks.length})`}
-                <button disabled={busy} onClick={() => void loadLocks()}>
-                  {locks ? "Reload" : "Load from server"}
+          <section>
+            <h4>
+              Files ({info.files.length})
+              {missing > 0 && (
+                <button disabled={busy} onClick={() => void download()}>
+                  Download {missing} missing
                 </button>
-              </h4>
-              {locks?.length === 0 && <p className="muted">No files are locked.</p>}
-              <ul>
-                {locks?.map((l) => (
-                  <li key={l.id}>
-                    <span className="lfs-name" title={l.path}>
-                      {l.path}
-                    </span>
-                    <span className="muted">{l.ours ? "you" : (l.owner ?? "someone else")}</span>
-                    <button disabled={busy} onClick={() => void unlock(l)}>
-                      {l.ours ? "Unlock" : "Unlock…"}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          </div>
-        )}
-        <div className="modal-actions">
-          {info?.version && <span className="muted">git-lfs {info.version}</span>}
-          <button type="button" onClick={onClose}>
-            Close
-          </button>
+              )}
+            </h4>
+            {info.files.length > 0 && (
+              <input
+                value={filter}
+                onChange={(e) => setFilter(e.currentTarget.value)}
+                placeholder="Filter files"
+                aria-label="Filter LFS files"
+                spellCheck={false}
+              />
+            )}
+            <ul>
+              {matches.slice(0, MAX_FILES).map((f) => (
+                <li key={f.path}>
+                  <span className="lfs-name" title={f.path}>
+                    {f.path}
+                  </span>
+                  <span className="muted">
+                    {formatSize(f.size)}
+                    {!f.downloaded && ", not downloaded"}
+                  </span>
+                  <button
+                    disabled={busy || locks?.some((l) => l.path === f.path)}
+                    onClick={() => void lock(f)}
+                  >
+                    Lock
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {matches.length > MAX_FILES && (
+              <p className="muted">
+                {matches.length - MAX_FILES} more. Use the filter to find them.
+              </p>
+            )}
+          </section>
+
+          <section>
+            <h4>
+              Locks{locks && ` (${locks.length})`}
+              <button disabled={busy} onClick={() => void loadLocks()}>
+                {locks ? "Reload" : "Load from server"}
+              </button>
+            </h4>
+            {locks?.length === 0 && <p className="muted">No files are locked.</p>}
+            <ul>
+              {locks?.map((l) => (
+                <li key={l.id}>
+                  <span className="lfs-name" title={l.path}>
+                    {l.path}
+                  </span>
+                  <span className="muted">{l.ours ? "you" : (l.owner ?? "someone else")}</span>
+                  <button disabled={busy} onClick={() => void unlock(l)}>
+                    {l.ours ? "Unlock" : "Unlock…"}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
         </div>
+      )}
+      <div className="modal-actions">
+        {info?.version && <span className="muted">git-lfs {info.version}</span>}
+        <button type="button" onClick={onClose}>
+          Close
+        </button>
       </div>
-    </div>
+    </Modal>
   );
 }

@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { commands, events, type AskpassPrompt } from "../bindings";
+import { Modal } from "./Modal";
 
 /** Answers git's and ssh's credential prompts, one at a time. */
 export function AskpassDialog() {
@@ -33,20 +34,14 @@ export function AskpassDialog() {
   };
 
   return (
-    <div className="modal-backdrop">
-      <form
-        key={current.id}
-        className="modal"
-        role="dialog"
-        aria-label="Authentication"
-        onSubmit={submit}
-        onKeyDown={(e) => e.key === "Escape" && answer(null)}
-      >
+    <Modal key={current.id} label="Authentication" onClose={() => answer(null)} sticky>
+      <form onSubmit={submit}>
         <h3>Authentication</h3>
         <p className="askpass-prompt">{current.prompt.trim()}</p>
         {current.kind !== "confirm" && (
           <input
             autoFocus
+            aria-label={current.prompt.trim()}
             type={current.kind === "secret" ? "password" : "text"}
             value={value}
             onChange={(e) => setValue(e.currentTarget.value)}
@@ -74,6 +69,6 @@ export function AskpassDialog() {
           )}
         </div>
       </form>
-    </div>
+    </Modal>
   );
 }

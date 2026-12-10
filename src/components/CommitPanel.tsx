@@ -1,5 +1,6 @@
 import { commands } from "../bindings";
 import { fullDate, initials, personColor, relativeTime, shortOid, splitPath } from "../lib/format";
+import { listKeys } from "../lib/listKeys";
 import type { CommitDetails, CommitStats, FileChange, FileStat } from "../lib/types";
 import { useAsync } from "../lib/useAsync";
 
@@ -43,7 +44,11 @@ export function CommitPanel({ sessionId, oid, onSelectOid, onOpenFile, openPath 
       {data.body && <pre className="commit-body">{data.body}</pre>}
 
       <div className="commit-person">
-        <span className="avatar large" style={{ background: personColor(author.email) }}>
+        <span
+          className="avatar large"
+          aria-hidden
+          style={{ background: personColor(author.email) }}
+        >
           {initials(author.name)}
         </span>
         <div>
@@ -96,8 +101,8 @@ export function CommitPanel({ sessionId, oid, onSelectOid, onOpenFile, openPath 
           </span>
         )}
       </h4>
-      <ul className="file-list">
-        {data.files.map((file) => {
+      <ul className="file-list" onKeyDown={listKeys(".file-path")}>
+        {data.files.map((file, i) => {
           const [dir, name] = splitPath(file.path);
           const [letter, cls] = STATUS[file.status];
           return (
@@ -107,14 +112,20 @@ export function CommitPanel({ sessionId, oid, onSelectOid, onOpenFile, openPath 
               onClick={() => onOpenFile(file, "diff")}
               title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
             >
-              <span className={`status ${cls}`}>{letter}</span>
+              <span className={`status ${cls}`} role="img" aria-label={file.status}>
+                {letter}
+              </span>
               {/* RTL truncates the start of long paths; <bdi> keeps the text itself LTR. */}
-              <span className="file-path">
+              <button
+                className="row-button file-path"
+                tabIndex={i === 0 ? 0 : -1}
+                aria-current={file.path === openPath || undefined}
+              >
                 <bdi>
                   <span className="muted">{dir}</span>
                   {name}
                 </bdi>
-              </span>
+              </button>
               <FileLineStats stat={fileStats.get(file.path)} />
               <span className="file-actions">
                 <button

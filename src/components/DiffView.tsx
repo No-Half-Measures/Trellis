@@ -30,11 +30,12 @@ const editorTheme = EditorView.theme({
   },
 });
 
-function baseExtensions(language: Compartment, dark: boolean): Extension[] {
+function baseExtensions(language: Compartment, dark: boolean, label: string): Extension[] {
   return [
     lineNumbers(),
     EditorState.readOnly.of(true),
     EditorView.editable.of(false),
+    EditorView.contentAttributes.of({ "aria-label": label }),
     language.of([]),
     syntaxHighlighting(dark ? oneDarkHighlightStyle : defaultHighlightStyle),
     editorTheme,
@@ -152,8 +153,8 @@ function TextDiff({
     const language = new Compartment();
     if (layout === "split") {
       const view = new MergeView({
-        a: { doc: oldText, extensions: baseExtensions(language, dark) },
-        b: { doc: newText, extensions: baseExtensions(language, dark) },
+        a: { doc: oldText, extensions: baseExtensions(language, dark, `${path} before`) },
+        b: { doc: newText, extensions: baseExtensions(language, dark, `${path} after`) },
         parent,
         collapseUnchanged: collapse,
         gutter: true,
@@ -166,7 +167,7 @@ function TextDiff({
       state: EditorState.create({
         doc: newText,
         extensions: [
-          baseExtensions(language, dark),
+          baseExtensions(language, dark, path),
           unifiedMergeView({
             original: oldText,
             mergeControls: false,
@@ -192,7 +193,7 @@ export function CodeView({ text, path }: { text: string; path: string }) {
     const language = new Compartment();
     const view = new EditorView({
       parent,
-      state: EditorState.create({ doc: text, extensions: baseExtensions(language, dark) }),
+      state: EditorState.create({ doc: text, extensions: baseExtensions(language, dark, path) }),
     });
     loadLanguage(path, language, [view]);
     return () => view.destroy();

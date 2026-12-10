@@ -3,6 +3,7 @@ import { FormEvent, useState } from "react";
 import { commands } from "../bindings";
 import type { Profile, Run, SigningFormat } from "../lib/types";
 import { useAsync } from "../lib/useAsync";
+import { Modal } from "./Modal";
 
 interface Props {
   sessionId: number;
@@ -37,15 +38,16 @@ export function ProfilesDialog({ sessionId, repoName, profiles, run, onChanged, 
     onChanged();
   };
 
-  return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      {editing ? (
+  if (editing) {
+    const isNew = !profiles.some((p) => p.id === editing.id);
+    const cancel = () => (profiles.length === 0 ? onClose() : setEditing(null));
+    return (
+      <Modal key={editing.id} label={isNew ? "New profile" : "Edit profile"} onClose={cancel}>
         <ProfileForm
-          key={editing.id}
           initial={editing}
-          isNew={!profiles.some((p) => p.id === editing.id)}
+          isNew={isNew}
           repoName={repoName}
-          onCancel={() => (profiles.length === 0 ? onClose() : setEditing(null))}
+          onCancel={cancel}
           onSave={async (profile, use) => {
             const ok = await run("Saving profile", async () => {
               await commands.saveProfile(profile);
@@ -56,39 +58,36 @@ export function ProfilesDialog({ sessionId, repoName, profiles, run, onChanged, 
             if (ok) onClose();
           }}
         />
-      ) : (
-        <div
-          className="modal"
-          role="dialog"
-          aria-label="Profiles"
-          onKeyDown={(e) => e.key === "Escape" && onClose()}
-        >
-          <h3>Profiles</h3>
-          {profiles.length === 0 && <p className="muted">No profiles yet.</p>}
-          <ul className="profile-list">
-            {profiles.map((p) => (
-              <li key={p.id}>
-                <span className="profile-text">
-                  <strong>{p.label}</strong>
-                  <span className="muted">
-                    {p.identity.name} &lt;{p.identity.email}&gt;
-                    {p.identity.signing && " · signs commits"}
-                  </span>
-                </span>
-                <button onClick={() => setEditing(p)}>Edit</button>
-                <button onClick={() => void remove(p)}>Delete</button>
-              </li>
-            ))}
-          </ul>
-          <div className="modal-actions">
-            <button onClick={() => setEditing(blank())}>New profile</button>
-            <button className="primary" autoFocus onClick={onClose}>
-              Done
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
+      </Modal>
+    );
+  }
+
+  return (
+    <Modal key="list" label="Profiles" onClose={onClose}>
+      <h3>Profiles</h3>
+      {profiles.length === 0 && <p className="muted">No profiles yet.</p>}
+      <ul className="profile-list">
+        {profiles.map((p) => (
+          <li key={p.id}>
+            <span className="profile-text">
+              <strong>{p.label}</strong>
+              <span className="muted">
+                {p.identity.name} &lt;{p.identity.email}&gt;
+                {p.identity.signing && " · signs commits"}
+              </span>
+            </span>
+            <button onClick={() => setEditing(p)}>Edit</button>
+            <button onClick={() => void remove(p)}>Delete</button>
+          </li>
+        ))}
+      </ul>
+      <div className="modal-actions">
+        <button onClick={() => setEditing(blank())}>New profile</button>
+        <button className="primary" autoFocus onClick={onClose}>
+          Done
+        </button>
+      </div>
+    </Modal>
   );
 }
 
@@ -134,13 +133,7 @@ function ProfileForm({ initial, isNew, repoName, onSave, onCancel }: FormProps) 
   };
 
   return (
-    <form
-      className="modal"
-      role="dialog"
-      aria-label={title}
-      onSubmit={submit}
-      onKeyDown={(e) => e.key === "Escape" && onCancel()}
-    >
+    <form onSubmit={submit}>
       <h3>{title}</h3>
       <label className="field">
         Profile name

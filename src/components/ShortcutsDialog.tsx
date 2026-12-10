@@ -10,6 +10,7 @@ import {
   useShortcuts,
   type CommandId,
 } from "../lib/shortcuts";
+import { Modal } from "./Modal";
 
 /** Lists every command's shortcut and lets the user change it. */
 export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
@@ -51,82 +52,71 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
   });
 
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div
-        className="modal shortcuts"
-        role="dialog"
-        aria-label="Keyboard shortcuts"
-        onKeyDown={(e) => {
-          if (e.key !== "Escape") return;
-          e.stopPropagation();
-          onClose();
-        }}
-      >
-        <h3>Keyboard shortcuts</h3>
-        <input
-          autoFocus
-          value={filter}
-          onChange={(e) => setFilter(e.currentTarget.value)}
-          placeholder="Filter by name or key"
-          aria-label="Filter shortcuts"
-          spellCheck={false}
-        />
-        <ul>
-          {ids.map((id) => {
-            const { group, label } = COMMANDS[id];
-            return (
-              <li key={id}>
-                <span className="palette-label">{label}</span>
-                <span className="palette-group muted">{group}</span>
-                {shortcuts.isCustom(id) && (
-                  <button className="link" onClick={() => reportLosers(resetShortcut(id))}>
-                    Reset
-                  </button>
-                )}
-                {shortcuts.text(id) && (
-                  <button
-                    className="link"
-                    aria-label={`Remove the shortcut for ${label}`}
-                    onClick={() => reportLosers(bind(id, null))}
-                  >
-                    Remove
-                  </button>
-                )}
-                <button
-                  className="shortcut-key"
-                  aria-label={`Change the shortcut for ${label}`}
-                  onClick={() => {
-                    setNotice(null);
-                    setRecording(id);
-                  }}
-                  onKeyDown={record(id)}
-                  onBlur={() => setRecording((r) => (r === id ? null : r))}
-                >
-                  {recording === id ? "Press keys…" : shortcuts.text(id) || "None"}
+    <Modal label="Keyboard shortcuts" className="shortcuts" onClose={onClose}>
+      <h3>Keyboard shortcuts</h3>
+      <input
+        autoFocus
+        value={filter}
+        onChange={(e) => setFilter(e.currentTarget.value)}
+        placeholder="Filter by name or key"
+        aria-label="Filter shortcuts"
+        spellCheck={false}
+      />
+      <ul>
+        {ids.map((id) => {
+          const { group, label } = COMMANDS[id];
+          return (
+            <li key={id}>
+              <span className="palette-label">{label}</span>
+              <span className="palette-group muted">{group}</span>
+              {shortcuts.isCustom(id) && (
+                <button className="link" onClick={() => reportLosers(resetShortcut(id))}>
+                  Reset
                 </button>
-              </li>
-            );
-          })}
-        </ul>
-        {ids.length === 0 && <p className="muted">No matching commands.</p>}
-        <p className="muted small" role="status">
-          {notice ?? "Click a shortcut, then press the new keys. Esc cancels."}
-        </p>
-        <div className="modal-actions">
-          <button
-            disabled={!shortcuts.anyCustom}
-            onClick={() => {
-              resetAllShortcuts();
-              setNotice(null);
-            }}
-          >
-            Reset all
-          </button>
-          <button className="primary" onClick={onClose}>
-            Done
-          </button>
-        </div>
+              )}
+              {shortcuts.text(id) && (
+                <button
+                  className="link"
+                  aria-label={`Remove the shortcut for ${label}`}
+                  onClick={() => reportLosers(bind(id, null))}
+                >
+                  Remove
+                </button>
+              )}
+              <button
+                className="shortcut-key"
+                aria-label={`Change the shortcut for ${label}`}
+                onClick={() => {
+                  setNotice(null);
+                  setRecording(id);
+                }}
+                onKeyDown={record(id)}
+                onBlur={() => setRecording((r) => (r === id ? null : r))}
+              >
+                {recording === id ? "Press keys…" : shortcuts.text(id) || "None"}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {ids.length === 0 && <p className="muted">No matching commands.</p>}
+      <p className="muted small" role="status">
+        {notice ?? "Click a shortcut, then press the new keys. Esc cancels."}
+      </p>
+      <div className="modal-actions">
+        <button
+          disabled={!shortcuts.anyCustom}
+          onClick={() => {
+            resetAllShortcuts();
+            setNotice(null);
+          }}
+        >
+          Reset all
+        </button>
+        <button className="primary" onClick={onClose}>
+          Done
+        </button>
       </div>
-    </div>
+    </Modal>
   );
 }

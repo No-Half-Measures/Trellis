@@ -2,6 +2,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { useRef, useState } from "react";
 import { commands } from "../bindings";
 import { loadPref, relativeTime, savePref, shortOid } from "../lib/format";
+import { listKeys } from "../lib/listKeys";
 import type { Blame, FileHistoryEntry } from "../lib/types";
 import { useAsync } from "../lib/useAsync";
 import type { FileMode } from "./CommitPanel";
@@ -135,14 +136,20 @@ function History(props: {
 
   return (
     <div className="history">
-      <ul className="history-list">
-        {data.map((e) => (
+      <ul className="history-list" onKeyDown={listKeys(".history-summary")}>
+        {data.map((e, i) => (
           <li
             key={e.oid}
             className={e === entry ? "selected" : undefined}
             onClick={() => setPicked(e.oid)}
           >
-            <div className="history-summary">{e.summary}</div>
+            <button
+              className="row-button history-summary"
+              tabIndex={i === 0 ? 0 : -1}
+              aria-current={e === entry || undefined}
+            >
+              {e.summary}
+            </button>
             <div className="muted">
               {e.authorName} · {relativeTime(e.time)} ·{" "}
               <button

@@ -21,6 +21,18 @@ export interface MenuState {
 /** A right-click menu at viewport position (x, y); closes on any outside action. */
 export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
+
+  // Give the focus back, unless a click has already moved it.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const previous = document.activeElement;
+    return () => {
+      const inMenu =
+        document.activeElement === document.body || el?.contains(document.activeElement);
+      if (inMenu && previous instanceof HTMLElement) previous.focus();
+    };
+  }, []);
+
   // Keep the menu inside the window.
   useLayoutEffect(() => {
     const el = ref.current;
@@ -37,7 +49,10 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
       onClose();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" || e.key === "Tab") {
+        e.preventDefault();
+        onClose();
+      }
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
         const buttons = [...(ref.current?.querySelectorAll("button:not(:disabled)") ?? [])];

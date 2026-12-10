@@ -159,6 +159,16 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  // The web view's own menu can reload the page. It is only useful for text.
+  useEffect(() => {
+    const onMenu = (e: MouseEvent) => {
+      const text = e.target instanceof Element && e.target.closest("input, textarea");
+      if (!text && !window.getSelection()?.toString()) e.preventDefault();
+    };
+    window.addEventListener("contextmenu", onMenu);
+    return () => window.removeEventListener("contextmenu", onMenu);
+  }, []);
+
   return (
     <div className="app">
       <nav className="tabs" aria-label="Open repositories">
@@ -170,7 +180,12 @@ export default function App() {
             onClick={() => setActive(t.sessionId)}
             onAuxClick={(e) => e.button === 1 && closeTab(t.sessionId)}
           >
-            <span>{t.name}</span>
+            <button
+              className="row-button"
+              aria-current={t.sessionId === active ? "page" : undefined}
+            >
+              {t.name}
+            </button>
             <button
               className="tab-close"
               aria-label={`Close ${t.name}`}
@@ -187,6 +202,8 @@ export default function App() {
           className={`tab new${active === null ? " active" : ""}`}
           onClick={() => setActive(null)}
           title="Open, clone or create a repository"
+          aria-label="New tab"
+          aria-current={active === null ? "page" : undefined}
         >
           +
         </button>

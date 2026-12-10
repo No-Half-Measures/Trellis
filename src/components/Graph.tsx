@@ -1,12 +1,20 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { KeyboardEvent, PointerEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  KeyboardEvent,
+  PointerEvent,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { commands } from "../bindings";
 import { initials, laneColor, personColor, relativeTime, shortOid } from "../lib/format";
 import { dropHandlers, startDrag, type DragItem, type DropTarget } from "../lib/dnd";
 import { remoteName } from "../lib/repoActions";
 import type { CommitStatus, GraphRow, GraphSummary, RefLabel } from "../lib/types";
 import { useDark } from "../lib/useDark";
-import { StatusBadge } from "./StatusBadge";
+import { STATE_TEXT, StatusBadge } from "./StatusBadge";
 
 const ROW_H = 28;
 const LANE_W = 16;
@@ -65,6 +73,7 @@ export function Graph(props: Props) {
   const { wip, wipSelected, onSelectWip, onRowMenu, onDrop } = props;
   const { statuses, onOpenStatus, onVisible } = props;
   const scrollRef = useRef<HTMLDivElement>(null);
+  const listId = useId();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const requested = useRef(new Set<number>());
   const [pages, setPages] = useState(() => new Map<number, GraphRow[]>());
@@ -273,10 +282,33 @@ export function Graph(props: Props) {
 
   return (
     <div className="graph">
-      <div className="graph-scroll" ref={scrollRef} tabIndex={0} onKeyDown={onKeyDown}>
+      <div
+        className="graph-scroll"
+        ref={scrollRef}
+        tabIndex={0}
+        role="listbox"
+        aria-label="Commits"
+        aria-activedescendant={
+          wip && wipSelected
+            ? `${listId}-wip`
+            : selectedRow !== null
+              ? `${listId}-${selectedRow}`
+              : undefined
+        }
+        onKeyDown={onKeyDown}
+        onContextMenu={(e) => {
+          // The menu key: the event goes to the focused list, not to a row.
+          const row = selectedRow === null || wipSelected ? undefined : rowAt(selectedRow);
+          if (e.target !== e.currentTarget || e.button === 2 || !row) return;
+          e.preventDefault();
+          const box = document.getElementById(`${listId}-${row.row}`)?.getBoundingClientRect();
+          onRowMenu(row, (box?.left ?? e.clientX) + REFS_W, box?.bottom ?? e.clientY);
+        }}
+      >
         {/* Inside the scroller so its columns line up with the rows despite the scrollbar. */}
         <div
           className="graph-header"
+          aria-hidden
           style={{ gridTemplateColumns: columns(graphW), height: HEADER_H }}
         >
           <span>Branch / Tag</span>
@@ -309,6 +341,9 @@ export function Graph(props: Props) {
               return (
                 <div
                   key="wip"
+                  id={`${listId}-wip`}
+                  role="option"
+                  aria-selected={wipSelected}
                   className={`graph-row wip-row${wipSelected ? " selected" : ""}`}
                   style={{
                     transform: `translateY(${item.start}px)`,
@@ -336,6 +371,12 @@ export function Graph(props: Props) {
             return (
               <div
                 key={item.index}
+                id={`${listId}-${index}`}
+                role="option"
+                aria-selected={index === selectedRow}
+                aria-setsize={total + off}
+                aria-posinset={item.index + 1}
+                aria-label={row && rowLabel(row, statuses.get(row.oid))}
                 draggable={row !== undefined}
                 onDragStart={(e) =>
                   row && startDrag(e, { kind: "commit", oid: row.oid, summary: row.summary })
@@ -374,6 +415,18 @@ export function Graph(props: Props) {
 
 const columns = (graphW: number) =>
   `${REFS_W}px ${graphW}px minmax(120px, 1fr) 18px minmax(28px, 130px) minmax(50px, 76px) minmax(0, 64px)`;
+
+/** What a screen reader says for a commit. */
+const rowLabel = (row: GraphRow, status: CommitStatus | undefined) =>
+  [
+    row.summary,
+    row.refs.map((r) => r.name).join(", "),
+    row.authorName,
+    relativeTime(row.time),
+    status && STATE_TEXT[status.state],
+  ]
+    .filter(Boolean)
+    .join(", ");
 
 interface RowCellsProps {
   row: GraphRow;

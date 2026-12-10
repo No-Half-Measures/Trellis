@@ -54,7 +54,7 @@ export function Welcome({ onOpened }: Props) {
     });
 
   return (
-    <div className="welcome">
+    <main className="welcome">
       <h1>Trellis</h1>
       <div className="welcome-actions">
         <button onClick={openFolder}>Open repository…</button>
@@ -78,6 +78,7 @@ export function Welcome({ onOpened }: Props) {
             <button
               className="link"
               title="Remove from recent"
+              aria-label={`Remove ${r.name} from recent`}
               onClick={async () => {
                 await commands.removeRecentRepo(r.path);
                 setRecentVersion((v) => v + 1);
@@ -88,7 +89,7 @@ export function Welcome({ onOpened }: Props) {
           </li>
         ))}
       </ul>
-    </div>
+    </main>
   );
 }
 

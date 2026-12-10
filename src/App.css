@@ -4,15 +4,18 @@
   --panel-2: #f6f7f9;
   --border: #dde1e6;
   --text: #1d2228;
-  --muted: #69727d;
-  --accent: #2f7d6d;
+  --muted: #5c656f;
+  --accent: #28705f;
   --select: #dcefe9;
   --hover: #f0f3f5;
   --danger: #b4232c;
-  --added: #2c8a4b;
+  --added: #1f7239;
   --deleted: #c0392b;
-  --renamed: #2d6fb8;
-  --pending: #a36a00;
+  --renamed: #2a68ad;
+  --pending: #875700;
+  /* Text on the accent and danger colors. */
+  --on-color: #ffffff;
+  --field-border: #868e98;
   --mono: "Cascadia Mono", Consolas, monospace;
   font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
   font-size: 13px;
@@ -28,15 +31,17 @@
     --panel-2: #20252b;
     --border: #2c323a;
     --text: #e3e6ea;
-    --muted: #8b949e;
+    --muted: #99a2ac;
     --accent: #4fb59f;
     --select: #1f3a34;
     --hover: #242a31;
-    --danger: #f0717a;
+    --danger: #f37e86;
     --added: #5cc47e;
     --deleted: #ef7b6f;
     --renamed: #6ea8ec;
     --pending: #e0b050;
+    --on-color: #111418;
+    --field-border: #6b7480;
     color-scheme: dark;
   }
 }
@@ -75,6 +80,17 @@ button[aria-pressed="true"] {
   border-color: var(--accent);
 }
 
+/* Makes a row reachable by keyboard and looks like its text. */
+button.row-button,
+button.row-button:hover:not(:disabled) {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  text-align: left;
+}
+
 button.link {
   border: 0;
   background: none;
@@ -87,13 +103,16 @@ select {
   font: inherit;
   color: inherit;
   background: var(--bg);
-  border: 1px solid var(--border);
+  border: 1px solid var(--field-border);
   border-radius: 4px;
   padding: 4px 8px;
 }
 
 input:focus,
+select:focus-visible,
+textarea:focus-visible,
 button:focus-visible,
+.hunks:focus-visible,
 .graph-scroll:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -1px;
@@ -154,7 +173,7 @@ pre.error {
   white-space: nowrap;
 }
 
-.tab span {
+.tab .row-button {
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -283,7 +302,7 @@ pre.error {
   justify-self: start;
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-color);
 }
 
 .progress {
@@ -500,6 +519,7 @@ pre.error {
 }
 
 .tree-item:hover .tree-actions,
+.tree-item:focus-within .tree-actions,
 .tree-item.hidden-ref .tree-actions,
 .tree-item.solo-ref .tree-actions {
   display: flex;
@@ -821,7 +841,8 @@ pre.error {
   color: var(--deleted);
 }
 
-.file-list li:hover .line-stats {
+.file-list li:hover .line-stats,
+.file-list li:focus-within .line-stats {
   display: none;
 }
 
@@ -830,7 +851,8 @@ pre.error {
   gap: 4px;
 }
 
-.file-list li:hover .file-actions {
+.file-list li:hover .file-actions,
+.file-list li:focus-within .file-actions {
   display: flex;
 }
 
@@ -1072,6 +1094,8 @@ pre.error {
 }
 
 .history-summary {
+  display: block;
+  width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1131,7 +1155,7 @@ pre.error {
 button.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-color);
 }
 
 button.primary:hover:not(:disabled) {
@@ -1142,7 +1166,7 @@ textarea {
   font: inherit;
   color: inherit;
   background: var(--bg);
-  border: 1px solid var(--border);
+  border: 1px solid var(--field-border);
   border-radius: 4px;
   padding: 4px 8px;
   resize: vertical;
@@ -1321,6 +1345,11 @@ p.small {
   box-shadow: inset 3px 0 var(--accent);
 }
 
+.hunks:focus-visible .diff-line.cursor {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .diff-line.added.picked {
   background: color-mix(in srgb, var(--added) 34%, transparent);
 }
@@ -1455,9 +1484,14 @@ p.small {
 }
 
 .modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
+  width: 100vw;
+  max-width: none;
+  height: 100vh;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  outline: none;
+  color: inherit;
   display: grid;
   place-items: start center;
   padding-top: 12vh;
@@ -1746,7 +1780,7 @@ p.small {
 button.danger-button {
   background: var(--danger);
   border-color: var(--danger);
-  color: #fff;
+  color: var(--on-color);
 }
 
 .op-banner {
@@ -1863,4 +1897,16 @@ button.danger-button {
 
 .ci-badge.pending {
   color: var(--pending);
+}
+
+/* Windows contrast themes drop background colors, which mark selected rows. */
+@media (forced-colors: active) {
+  .selected,
+  .tab.active,
+  .diff-line.picked,
+  [aria-pressed="true"],
+  [role="option"][aria-selected="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }

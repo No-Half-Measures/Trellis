@@ -1,9 +1,10 @@
 import type { CommitState, CommitStatus } from "../lib/types";
 
-const STATES: Record<CommitState, [icon: string, text: string]> = {
-  success: ["✓", "CI passed"],
-  failure: ["✕", "CI failed"],
-  pending: ["●", "CI is running"],
+const ICONS: Record<CommitState, string> = { success: "✓", failure: "✕", pending: "●" };
+export const STATE_TEXT: Record<CommitState, string> = {
+  success: "CI passed",
+  failure: "CI failed",
+  pending: "CI is running",
 };
 
 interface Props {
@@ -14,7 +15,7 @@ interface Props {
 /** A commit's CI result; a click opens its details in the browser. */
 export function StatusBadge({ status, onOpen }: Props) {
   if (!status) return null;
-  const [icon, text] = STATES[status.state];
+  const text = STATE_TEXT[status.state];
   return (
     <button
       className={`ci-badge ${status.state}`}
@@ -27,7 +28,7 @@ export function StatusBadge({ status, onOpen }: Props) {
       }}
       onDoubleClick={(e) => e.stopPropagation()}
     >
-      {icon}
+      {ICONS[status.state]}
     </button>
   );
 }

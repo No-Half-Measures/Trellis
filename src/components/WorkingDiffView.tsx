@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { MouseEvent, useRef, useState } from "react";
+import { KeyboardEvent, useId, useRef, useState } from "react";
 import { commands } from "../bindings";
 import { formatSize } from "../lib/format";
 import type { DiffLine, HunkSelection, LineAction, Run, WorkingDiff } from "../lib/types";
@@ -57,7 +57,31 @@ export function WorkingDiffView({ sessionId, file, tick, busy, run, onSide, onCl
     overscan: 30,
   });
 
-  const toggleLine = (e: MouseEvent, hunk: number, index: number) => {
+  const listId = useId();
+  /** The row the keyboard is on. */
+  const [cursor, setCursor] = useState(0);
+  const isChange = (row: Row | undefined) =>
+    row !== undefined && "line" in row && row.line.kind !== "context";
+
+  /** Arrow keys go from change to change; Space selects like a click. */
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.target !== e.currentTarget) return;
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (step) {
+      e.preventDefault();
+      let next = cursor + step;
+      while (next >= 0 && next < rows.length && !isChange(rows[next])) next += step;
+      if (!isChange(rows[next])) return;
+      setCursor(next);
+      virt.scrollToIndex(next, { align: "auto" });
+    } else if (e.key === " ") {
+      e.preventDefault();
+      const row = rows[cursor];
+      if (row && "line" in row && isChange(row)) toggleLine(e, row.hunk, row.index);
+    }
+  };
+
+  const toggleLine = (e: { shiftKey: boolean }, hunk: number, index: number) => {
     if (!diff) return;
     const key = lineKey(hunk, index);
     const keys = new Set(selected);
@@ -219,7 +243,15 @@ export function WorkingDiffView({ sessionId, file, tick, busy, run, onSide, onCl
           </p>
         )}
         {diff && rows.length > 0 && (
-          <div className="hunks" ref={scrollRef}>
+          <div
+            className="hunks"
+            ref={scrollRef}
+            tabIndex={0}
+            role="group"
+            aria-label="Changed lines. Arrow keys move, Space selects."
+            aria-activedescendant={isChange(rows[cursor]) ? `${listId}-${cursor}` : undefined}
+            onKeyDown={onKeyDown}
+          >
             <div style={{ height: virt.getTotalSize(), position: "relative" }}>
               {virt.getVirtualItems().map((item) => {
                 const row = rows[item.index];
@@ -256,9 +288,19 @@ export function WorkingDiffView({ sessionId, file, tick, busy, run, onSide, onCl
                 return (
                   <div
                     key={item.index}
-                    className={`diff-line ${line.kind}${isSel ? " picked" : ""}`}
+                    id={`${listId}-${item.index}`}
+                    role={changed ? "checkbox" : undefined}
+                    aria-checked={changed ? isSel : undefined}
+                    className={`diff-line ${line.kind}${isSel ? " picked" : ""}${item.index === cursor ? " cursor" : ""}`}
                     style={style}
-                    onClick={changed ? (e) => toggleLine(e, hunk, index) : undefined}
+                    onClick={
+                      changed
+                        ? (e) => {
+                            setCursor(item.index);
+                            toggleLine(e, hunk, index);
+                          }
+                        : undefined
+                    }
                     title={changed ? "Click to select; Shift+click selects a range" : undefined}
                   >
                     <span className="ln">{line.oldLine ?? ""}</span>

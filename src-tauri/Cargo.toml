@@ -16,6 +16,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 git-core.workspace = true
+hosting.workspace = true
 pty.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -24,6 +25,8 @@ specta-typescript = "=0.0.15"
 specta.workspace = true
 tauri-plugin-dialog = "2.9"
 tokio = { version = "1", features = ["io-util", "macros", "net", "sync"] }
+keyring = "4.2"
+tauri-plugin-opener = "2"
 
 [dev-dependencies]
 tempfile = "3"

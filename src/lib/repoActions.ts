@@ -9,8 +9,10 @@ import type { PaletteItem } from "./shortcuts";
 import type {
   BranchRef,
   GraphRow,
+  HostedRepo,
   OpOutcome,
   PullMode,
+  PullRequest,
   PushOptions,
   RefList,
   Remote,
@@ -31,6 +33,9 @@ export interface ActionContext {
   remotes: Remote[];
   worktrees: Worktree[];
   submodules: Submodule[];
+  hosted: HostedRepo | null;
+  pulls: PullRequest[];
+  reloadPulls: () => void;
   /** The folder submodule paths are relative to. */
   root: string;
   /** Opens a repository folder in its own tab. */
@@ -312,6 +317,73 @@ export function submoduleMenu(ctx: ActionContext, submodule: Submodule): MenuIte
   ];
 }
 
+/** What the provider calls a pull request. */
+export const pullName = (hosted: HostedRepo) =>
+  hosted.provider === "gitLab" ? "merge request" : "pull request";
+
+export const openWebPage = (ctx: ActionContext, url: string) =>
+  ctx.run("Opening browser", () => commands.openWebPage(url));
+
+export async function checkoutPull(ctx: ActionContext, pull: PullRequest) {
+  const { hosted } = ctx;
+  if (!hosted) return;
+  await ctx.runNetwork(
+    `Checking out #${pull.number}`,
+    (op, progress) =>
+      commands.checkoutPullRequest(
+        ctx.sessionId,
+        op,
+        hosted.remote,
+        hosted.provider,
+        pull.number,
+        pull.fromFork ? null : pull.sourceBranch,
+        progress,
+      ),
+    { refs: true, success: (branch) => `Checked out ${branch}` },
+  );
+}
+
+/** Menu for a pull request in the sidebar. */
+export function pullMenu(ctx: ActionContext, pull: PullRequest): MenuItem[] {
+  return [
+    { label: "Check out", onSelect: () => void checkoutPull(ctx, pull) },
+    { label: "Open in browser", onSelect: () => void openWebPage(ctx, pull.url) },
+    { label: "Copy link", onSelect: () => void navigator.clipboard?.writeText(pull.url) },
+  ];
+}
+
+/** Asks for the details of a pull request from local branch `branch`. */
+export async function createPull(ctx: ActionContext, branch: BranchRef) {
+  const { hosted } = ctx;
+  if (!hosted?.account) return;
+  const found = await ctx.run(`Preparing ${pullName(hosted)}`, () =>
+    Promise.all([
+      commands.defaultBranch(ctx.sessionId),
+      commands.commitDetails(ctx.sessionId, branch.target),
+    ]),
+  );
+  if (!found) return;
+  const [target, { summary, body }] = found;
+  ctx.openDialog({ kind: "createPull", branch, hosted, target, title: summary, body });
+}
+
+/** Where the source branch of a pull request is or has to be pushed. */
+export function pullSource(ctx: ActionContext, branch: BranchRef) {
+  const { upstream } = branch;
+  const split = upstream && !upstream.gone ? splitRemoteRef(ctx.remotes, upstream.name) : null;
+  // A branch started from origin/main or origin/develop tracks it, but must
+  // never be pushed there. So only an upstream of the same name counts.
+  const pushed = split?.[1] === branch.name;
+  return {
+    remote: pushed
+      ? split[0]
+      : (ctx.remotes.find((r) => r.name === "origin")?.name ?? ctx.hosted?.remote ?? ""),
+    branch: branch.name,
+    setUpstream: !pushed,
+    needsPush: !pushed || (upstream?.ahead ?? 0) > 0,
+  };
+}
+
 /** Menu for a remote in the sidebar. */
 export function remoteMenu(ctx: ActionContext, remote: Remote): MenuItem[] {
   return [
@@ -552,6 +624,12 @@ export function refMenu(ctx: ActionContext, section: RefSection, ref: BranchRef)
       ctx.remotes.length > 0
         ? { label: "Push to…", onSelect: () => ctx.openDialog({ kind: "push", branch: ref.name }) }
         : null,
+      ctx.hosted?.account
+        ? {
+            label: `Create ${pullName(ctx.hosted)}…`,
+            onSelect: () => void createPull(ctx, ref),
+          }
+        : null,
       "separator",
       ...common,
       "separator",
@@ -653,6 +731,7 @@ export function refPaletteItems(ctx: ActionContext): PaletteItem[] {
     ...ctx.worktrees.flatMap((w) =>
       paletteItems(`Worktree ${folderName(w.path)}`, worktreeMenu(ctx, w)),
     ),
+    ...ctx.pulls.flatMap((p) => paletteItems(`#${p.number} ${p.title}`, pullMenu(ctx, p))),
     ...ctx.submodules.flatMap((s) => paletteItems(`Submodule ${s.path}`, submoduleMenu(ctx, s))),
   ];
 }

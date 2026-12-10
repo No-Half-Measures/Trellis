@@ -6,6 +6,8 @@ use std::sync::Mutex;
 use git_core::Identity;
 use serde::{Deserialize, Serialize};
 
+use crate::accounts::Account;
+
 const MAX_RECENT: usize = 20;
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq)]
@@ -21,6 +23,9 @@ pub struct Profile {
     pub id: String,
     pub label: String,
     pub identity: Identity,
+    /// Ids of the hosting accounts to prefer in repositories using it.
+    #[serde(default)]
+    pub accounts: Vec<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -30,6 +35,7 @@ struct Data {
     profiles: Vec<Profile>,
     /// Profile id by repository path.
     repo_profiles: BTreeMap<PathBuf, String>,
+    accounts: Vec<Account>,
 }
 
 /// App settings persisted as JSON in the app config directory.
@@ -118,6 +124,39 @@ impl Settings {
         })
     }
 
+    pub fn accounts(&self) -> Vec<Account> {
+        self.data.lock().expect("settings lock").accounts.clone()
+    }
+
+    /// Adds `account`, or replaces the one with its id.
+    pub fn save_account(&self, account: Account) -> io::Result<()> {
+        self.update(
+            |d| match d.accounts.iter_mut().find(|a| a.id == account.id) {
+                Some(a) => *a = account,
+                None => d.accounts.push(account),
+            },
+        )
+    }
+
+    pub fn delete_account(&self, id: &str) -> io::Result<()> {
+        self.update(|d| {
+            d.accounts.retain(|a| a.id != id);
+            for p in &mut d.profiles {
+                p.accounts.retain(|a| a != id);
+            }
+        })
+    }
+
+    /// The account to use in `repo` for the server `remote` is on: one its
+    /// profile links, else the first that was added.
+    pub fn account_for(&self, repo: &Path, remote: &hosting::RemoteRepo) -> Option<Account> {
+        let preferred = self.repo_profile(repo).map_or(Vec::new(), |p| p.accounts);
+        let mut accounts = self.accounts();
+        accounts.retain(|a| remote.is_on(&a.url));
+        accounts.sort_by_key(|a| !preferred.contains(&a.id));
+        accounts.into_iter().next()
+    }
+
     fn update(&self, f: impl FnOnce(&mut Data)) -> io::Result<()> {
         let mut data = self.data.lock().expect("settings lock");
         f(&mut data);
@@ -149,7 +188,41 @@ mod tests {
                 email: email.into(),
                 signing: None,
             },
+            accounts: Vec::new(),
         }
+    }
+
+    #[test]
+    fn profiles_choose_the_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Path::new("C:/a");
+        let s = Settings::load(dir.path());
+        for login in ["first", "second"] {
+            s.save_account(Account {
+                id: format!("{login}@github.com"),
+                provider: hosting::Provider::GitHub,
+                url: "https://github.com".into(),
+                login: login.into(),
+            })
+            .unwrap();
+        }
+        let login = |url: &str| {
+            let remote = hosting::parse_remote(url).unwrap();
+            s.account_for(repo, &remote).map(|a| a.login)
+        };
+        let url = "git@github.com:o/r";
+        assert_eq!(login(url).as_deref(), Some("first"));
+        assert_eq!(login("git@gitlab.com:o/r"), None);
+
+        let mut work = profile("work", "w@example.invalid");
+        work.accounts = vec!["second@github.com".into()];
+        s.save_profile(work).unwrap();
+        s.set_repo_profile(repo, Some("work".into())).unwrap();
+        assert_eq!(login(url).as_deref(), Some("second"));
+
+        s.delete_account("second@github.com").unwrap();
+        assert_eq!(login(url).as_deref(), Some("first"));
+        assert!(s.profiles()[0].accounts.is_empty());
     }
 
     #[test]

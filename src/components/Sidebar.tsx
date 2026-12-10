@@ -1,10 +1,18 @@
 import { useState } from "react";
 import { dropHandlers, startDrag, type DragItem, type DropTarget } from "../lib/dnd";
 import { shortOid } from "../lib/format";
-import { folderName, remoteName, splitRemoteRef, type RefSection } from "../lib/repoActions";
+import {
+  folderName,
+  pullName,
+  remoteName,
+  splitRemoteRef,
+  type RefSection,
+} from "../lib/repoActions";
 import type {
   BranchRef,
   GraphOptions,
+  HostedRepo,
+  PullRequest,
   RefList,
   Remote,
   StashAction,
@@ -31,6 +39,15 @@ interface Props {
   onWorktreeMenu: (worktree: Worktree, x: number, y: number) => void;
   onOpenWorktree: (worktree: Worktree) => void;
   onAddWorktree: () => void;
+  hosted: HostedRepo | null;
+  /** `undefined` until loaded. */
+  pulls: PullRequest[] | undefined;
+  pullsError: string | undefined;
+  onPullMenu: (pull: PullRequest, x: number, y: number) => void;
+  onPull: (pull: PullRequest) => void;
+  onCheckoutPull: (pull: PullRequest) => void;
+  onCreatePull: () => void;
+  onAccounts: () => void;
   submodules: Submodule[];
   /** Paths of submodules with uncommitted changes. */
   dirtySubmodules: string[];
@@ -228,6 +245,65 @@ Tracking ${r.upstream.name}${r.upstream.gone ? " (gone)" : ""}`
     );
   };
 
+  const pullSection = (hosted: HostedRepo) => {
+    const pulls = props.pulls ?? [];
+    const name = pullName(hosted);
+    return section(
+      "pulls",
+      hosted.provider === "gitLab" ? "Merge requests" : "Pull requests",
+      pulls.length,
+      <>
+        {!hosted.account && (
+          <p className="side-note muted">
+            <button className="link" onClick={props.onAccounts}>
+              Sign in to {hosted.host}
+            </button>{" "}
+            to see {name}s.
+          </p>
+        )}
+        {props.pullsError && <p className="side-note error-text">{props.pullsError}</p>}
+        {pulls
+          .filter((p) => `#${p.number} ${p.title} ${p.author}`.toLowerCase().includes(f))
+          .map((p) => (
+            <div
+              key={p.number}
+              className="tree-item"
+              style={{ paddingLeft: 20 }}
+              onClick={() => props.onPull(p)}
+              onDoubleClick={() => !busy && props.onCheckoutPull(p)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                props.onPullMenu(p, e.clientX, e.clientY);
+              }}
+              title={[
+                `#${p.number} ${p.title}`,
+                `${p.author}: ${p.sourceBranch} → ${p.targetBranch}`,
+                p.fromFork && "From a fork",
+              ]
+                .filter(Boolean)
+                .join("\n")}
+            >
+              <span className="tree-name">
+                <span className="muted">#{p.number}</span> {p.title}
+              </span>
+              {p.draft && <span className="tracking muted">draft</span>}
+            </div>
+          ))}
+      </>,
+      hosted.account && (
+        <button
+          className="side-add"
+          title={`Create ${name} from the current branch`}
+          aria-label={`Create ${name}`}
+          disabled={busy || !refs.headBranch}
+          onClick={props.onCreatePull}
+        >
+          +
+        </button>
+      ),
+    );
+  };
+
   return (
     <aside className="sidebar">
       <input
@@ -278,6 +354,7 @@ Tracking ${r.upstream.name}${r.upstream.gone ? " (gone)" : ""}`
             +
           </button>,
         )}
+        {props.hosted && pullSection(props.hosted)}
         {section(
           "tags",
           "Tags",

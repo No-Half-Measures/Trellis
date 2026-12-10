@@ -25,8 +25,6 @@
         .git directory  ◄──────────── system git (Git for Windows ≥ 2.40)
 ```
 
-`crates/hosting` does not exist yet; phase 7 adds it.
-
 ## Process and crate layout
 
 | Path | Role |
@@ -259,8 +257,8 @@ Redo is the same in the other direction.
 ## Profiles
 
 A profile (`Profile` in the app settings) has a label, author name and email,
-and an optional signing key and format (gpg/ssh). Linked hosting accounts
-come with phase 7.
+an optional signing key and format (gpg/ssh), and the hosting accounts to
+prefer.
 
 - **Choosing:** each repository can have one, stored in app settings by
   repository path. Without one, Git's own config applies.
@@ -279,15 +277,28 @@ come with phase 7.
 
 ## Hosting integration (GitHub, GitLab)
 
-- **Auth:** OAuth device flow, or a PAT for self-managed GitLab and GHES.
-  Tokens are stored in Windows Credential Manager (`keyring` crate) and are
-  never sent to the frontend.
-- **Remote detection:** parse remote URLs (https/ssh/scp-like) into
-  `{host, owner, repo}` and map them to an account by host.
-- **Features:** PR/MR list for the repo (cached, polled with ETag), PR
-  branches in the left panel, checkout PR (`refs/pull/N/head` or
-  `refs/merge-requests/N/head`), create PR from a branch, CI status badges
-  on graph rows by commit OID.
+- **Auth:** a personal access token works on every server. github.com and
+  gitlab.com can also use the OAuth device flow, if the build has the app's
+  client id (`TRELLIS_GITHUB_CLIENT_ID`, `TRELLIS_GITLAB_CLIENT_ID`; these are
+  not secret). Expiring GitLab tokens are refreshed when needed.
+- **Tokens** are stored in Windows Credential Manager (`keyring` crate) and
+  are never sent to the frontend or to another server than the account's.
+  Servers must use HTTPS, except on localhost. The account list, without
+  tokens, is in the app settings.
+- **Remote detection:** remote URLs (https/ssh/scp-like) are parsed into host
+  and path. Pull requests go to the `upstream` remote if there is one, else
+  `origin`. The account is the one the repository's profile links, else the
+  first for that host.
+- **Pull requests** (GitLab merge requests): the 100 most recently updated
+  open ones are in the left panel, reloaded every two minutes for the active
+  tab.
+  - Checking one out uses its branch. One from a fork is fetched from
+    `refs/pull/N/head` or `refs/merge-requests/N/head` into `pr/N`, which is
+    also used if the local branch of that name is something else. A branch
+    that exists already is fast-forwarded, or refused if it diverged.
+  - Creating one pushes the branch first if needed, always to a remote branch
+    of the same name. A new branch often tracks the shared branch it was
+    started from, which must not receive the commits.
 - Git transport never depends on these tokens. Fetch and push still go
   through the user's credential helper.
 

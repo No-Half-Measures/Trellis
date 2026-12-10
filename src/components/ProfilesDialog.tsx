@@ -2,6 +2,7 @@ import { confirm, open } from "@tauri-apps/plugin-dialog";
 import { FormEvent, useState } from "react";
 import { commands } from "../bindings";
 import type { Profile, Run, SigningFormat } from "../lib/types";
+import { useAsync } from "../lib/useAsync";
 
 interface Props {
   sessionId: number;
@@ -17,6 +18,7 @@ const blank = (): Profile => ({
   id: crypto.randomUUID(),
   label: "",
   identity: { name: "", email: "", signing: null },
+  accounts: [],
 });
 
 /** Lists, edits and deletes identity profiles. */
@@ -105,6 +107,8 @@ function ProfileForm({ initial, isNew, repoName, onSave, onCancel }: FormProps) 
   const [format, setFormat] = useState<SigningFormat | "">(initial.identity.signing?.format ?? "");
   const [key, setKey] = useState(initial.identity.signing?.key ?? "");
   const [use, setUse] = useState(isNew);
+  const [linked, setLinked] = useState(initial.accounts);
+  const accounts = useAsync("accounts", () => commands.accounts());
 
   const title = isNew ? "New profile" : "Edit profile";
   const valid = [label, name, email, format ? key : "-"].every((v) => v.trim() !== "");
@@ -119,6 +123,7 @@ function ProfileForm({ initial, isNew, repoName, onSave, onCancel }: FormProps) 
           email: email.trim(),
           signing: format ? { key: key.trim(), format } : null,
         },
+        accounts: linked,
       },
       use,
     );
@@ -176,6 +181,25 @@ function ProfileForm({ initial, isNew, repoName, onSave, onCancel }: FormProps) 
               Browse…
             </button>
           )}
+        </div>
+      )}
+      {accounts.data && accounts.data.length > 0 && (
+        <div className="field">
+          Hosting accounts to prefer
+          {accounts.data.map((a) => (
+            <label key={a.id} className="toggle">
+              <input
+                type="checkbox"
+                checked={linked.includes(a.id)}
+                onChange={(e) =>
+                  setLinked(
+                    e.currentTarget.checked ? [...linked, a.id] : linked.filter((l) => l !== a.id),
+                  )
+                }
+              />
+              {a.id}
+            </label>
+          ))}
         </div>
       )}
       {isNew && (

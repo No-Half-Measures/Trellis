@@ -44,7 +44,7 @@ pub use patch::{
     WorkingDiff,
 };
 pub use refs::{BranchRef, RefList, StashRef, Upstream};
-pub use remote::{PullMode, PushOptions, Remote};
+pub use remote::{PullMode, PullRequestRef, PushOptions, Remote};
 pub use repo::{HeadInfo, RepoSummary, open_repo};
 pub use sequence::{MergeMode, OpControl, OpKind, OpOutcome, OpState, ResetMode};
 pub use session::Session;

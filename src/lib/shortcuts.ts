@@ -16,6 +16,7 @@ const command = (group: string, label: string, ...keys: string[]): CommandInfo =
 /** Every command that can have a shortcut, in the order the palette lists them. */
 export const COMMANDS = {
   "app.palette": command("Trellis", "Show command palette", "Ctrl+Shift+P"),
+  "app.accounts": command("Trellis", "Hosting accounts (GitHub, GitLab)…"),
   "repo.undo": command("Repository", "Undo last action", "Ctrl+Z"),
   "repo.redo": command("Repository", "Redo last undone action", "Ctrl+Y", "Ctrl+Shift+Z"),
   "repo.refresh": command("Repository", "Refresh", "F5"),
@@ -24,6 +25,7 @@ export const COMMANDS = {
   "repo.pull": command("Remote", "Pull current branch", "Ctrl+Shift+L"),
   "repo.push": command("Remote", "Push current branch", "Ctrl+Shift+K"),
   "repo.pushTo": command("Remote", "Push current branch to…"),
+  "repo.createPull": command("Remote", "Create pull request from current branch…"),
   "repo.addRemote": command("Remote", "Add remote…"),
   "submodule.add": command("Submodule", "Add submodule…"),
   "submodule.update": command("Submodule", "Update all submodules"),

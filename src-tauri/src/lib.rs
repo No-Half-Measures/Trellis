@@ -1,3 +1,4 @@
+mod accounts;
 mod error;
 pub mod helper;
 mod settings;
@@ -7,16 +8,18 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
+use accounts::Account;
 use error::IpcError;
 use git_core::{
     Blame, BlobContent, Cancel, CheckoutTarget, CommitDetails, CommitOptions, CommitResult,
     CommitStats, ConflictFile, DiffSide, FileDiff, FileHistoryEntry, Git, GraphOptions, GraphRow,
     GraphSummary, HunkSelection, LfsInfo, LfsLock, LineAction, MergeMode, OpControl, OpOutcome,
-    OpState, Progress, PullMode, PushOptions, RefList, Remote, RepoSummary, RepoWatcher, ResetMode,
-    Resolution, Session, StashAction, StashOptions, StatusFile, Submodule, UndoState, WorkingDiff,
-    WorkingStatus, Worktree, WorktreeTarget,
+    OpState, Progress, PullMode, PullRequestRef, PushOptions, RefList, Remote, RepoSummary,
+    RepoWatcher, ResetMode, Resolution, Session, StashAction, StashOptions, StatusFile, Submodule,
+    UndoState, WorkingDiff, WorkingStatus, Worktree, WorktreeTarget,
 };
 use helper::{AskpassPrompt, EditRequest, HelperClosed, HelperEvent, HelperServer};
+use hosting::{Client, DeviceCode, NewPullRequest, Provider, PullRequest, RemoteRepo};
 use serde::Serialize;
 use settings::{Profile, RecentRepo, Settings};
 use tauri::ipc::Channel;
@@ -99,6 +102,49 @@ impl AppState {
         }
     }
 
+    /// Finds the hosted repository that `session`'s pull requests go to: the
+    /// `upstream` remote (by convention the original of a fork), else
+    /// `origin`, else any other on a known server.
+    fn hosted(
+        &self,
+        session: &Session,
+    ) -> Result<Option<(HostedRepo, RemoteRepo, Option<Account>)>, IpcError> {
+        let mut remotes = session.remotes()?;
+        remotes.sort_by_key(|r| match r.name.as_str() {
+            "upstream" => 0,
+            "origin" => 1,
+            _ => 2,
+        });
+        Ok(remotes.into_iter().find_map(|r| {
+            let repo = hosting::parse_remote(r.fetch_url.as_deref()?)?;
+            let account = self.settings.account_for(session.dir(), &repo);
+            let provider = match (&account, repo.host.as_str()) {
+                (Some(a), _) => a.provider,
+                (None, "github.com") => Provider::GitHub,
+                (None, "gitlab.com") => Provider::GitLab,
+                _ => return None,
+            };
+            let hosted = HostedRepo {
+                remote: r.name,
+                provider,
+                host: repo.host.clone(),
+                path: repo.path.clone(),
+                account: account.as_ref().map(|a| a.id.clone()),
+            };
+            Some((hosted, repo, account))
+        }))
+    }
+
+    /// An API client for `session`'s hosted repository, and its path there.
+    fn hosting_client(&self, session: &Session) -> Result<(Client, Account, String), IpcError> {
+        match self.hosted(session)? {
+            Some((_, repo, Some(account))) => Ok((accounts::client(&account)?, account, repo.path)),
+            _ => Err(IpcError::internal(
+                "No signed-in hosting account matches this repository's remotes.",
+            )),
+        }
+    }
+
     /// Refuses to delete `folder` while a tab has it or a folder in it open:
     /// the tab's watcher and terminal would make Windows delete only part.
     fn ensure_not_open(&self, folder: &Path) -> Result<(), IpcError> {
@@ -167,6 +213,19 @@ struct OpenedRepo {
     name: String,
     path: PathBuf,
     summary: RepoSummary,
+}
+
+/// Where a repository is hosted.
+#[derive(Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+struct HostedRepo {
+    /// The remote that pull requests go to.
+    remote: String,
+    provider: Provider,
+    host: String,
+    path: String,
+    /// Id of the account to use; `None` when not signed in to the host.
+    account: Option<String>,
 }
 
 #[derive(Serialize, specta::Type)]
@@ -247,6 +306,101 @@ fn delete_profile(state: State<'_>, id: String) -> Result<(), IpcError> {
     let saved = state.settings.delete_profile(&id);
     state.apply_profiles();
     Ok(saved?)
+}
+
+#[tauri::command]
+#[specta::specta]
+fn accounts(state: State<'_>) -> Vec<Account> {
+    state.settings.accounts()
+}
+
+/// The providers whose public server this build can sign in to in the browser.
+#[tauri::command]
+#[specta::specta]
+fn browser_sign_in_providers() -> Vec<Provider> {
+    [Provider::GitHub, Provider::GitLab]
+        .into_iter()
+        .filter(|p| hosting::client_id(*p).is_some())
+        .collect()
+}
+
+/// Signs in to `server` with a personal access token.
+#[tauri::command]
+#[specta::specta]
+async fn sign_in_with_token(
+    app: tauri::AppHandle,
+    provider: Provider,
+    server: String,
+    token: String,
+) -> Result<Account, IpcError> {
+    blocking(move || {
+        let token = hosting::Token::personal(token.trim().to_owned());
+        let account = accounts::sign_in(provider, hosting::server_url(&server)?, &token)?;
+        let state = app.state::<AppState>();
+        state.settings.save_account(account.clone())?;
+        Ok(account)
+    })
+    .await
+}
+
+/// Signs in to github.com or gitlab.com. `on_code` gets the code the user
+/// has to enter in the browser.
+#[tauri::command]
+#[specta::specta]
+async fn sign_in_with_browser(
+    app: tauri::AppHandle,
+    op_id: u32,
+    provider: Provider,
+    on_code: Channel<DeviceCode>,
+) -> Result<Account, IpcError> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let op = OpGuard::new(&state, op_id, false);
+        let server = match provider {
+            Provider::GitHub => "https://github.com",
+            Provider::GitLab => "https://gitlab.com",
+        };
+        let client_id = hosting::client_id(provider)
+            .ok_or_else(|| IpcError::internal("This build has no OAuth app"))?;
+        let token = hosting::device_login(
+            provider,
+            server,
+            client_id,
+            |code| {
+                let _ = on_code.send(code);
+            },
+            || op.cancel.is_cancelled(),
+        )?;
+        let account = accounts::sign_in(provider, server.into(), &token)?;
+        state.settings.save_account(account.clone())?;
+        Ok(account)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn remove_account(app: tauri::AppHandle, id: String) -> Result<(), IpcError> {
+    blocking(move || {
+        accounts::forget(&id)?;
+        Ok(app.state::<AppState>().settings.delete_account(&id)?)
+    })
+    .await
+}
+
+/// Opens a web page in the default browser.
+#[tauri::command]
+#[specta::specta]
+async fn open_web_page(url: String) -> Result<(), IpcError> {
+    // Anything else could start a program.
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return Err(IpcError::internal(format!("not a web page: {url}")));
+    }
+    blocking(move || {
+        tauri_plugin_opener::open_url(url, None::<&str>)
+            .map_err(|e| IpcError::internal(e.to_string()))
+    })
+    .await
 }
 
 /// Uses profile `id` for the repository; `None` goes back to git's config.
@@ -330,6 +484,8 @@ fn helper_reply(state: State<'_>, id: u32, answer: Option<String>) {
 /// It never prompts for credentials when `quiet` is true.
 macro_rules! network_command {
     ($name:ident($($arg:ident: $ty:ty),* $(,)?) -> $ret:ty, quiet: $quiet:expr, |$s:ident, $c:ident, $p:ident| $body:expr) => {
+        // They are the fields of one IPC message.
+        #[allow(clippy::too_many_arguments)]
         #[tauri::command]
         #[specta::specta]
         async fn $name(
@@ -515,6 +671,89 @@ async fn remove_worktree(
     })
     .await
 }
+
+#[tauri::command]
+#[specta::specta]
+async fn hosted_repo(
+    app: tauri::AppHandle,
+    session_id: u32,
+) -> Result<Option<HostedRepo>, IpcError> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let session = state.session(session_id)?;
+        Ok(state.hosted(&session)?.map(|(hosted, ..)| hosted))
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn pull_requests(
+    app: tauri::AppHandle,
+    session_id: u32,
+) -> Result<Vec<PullRequest>, IpcError> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let (client, _, path) = state.hosting_client(&*state.session(session_id)?)?;
+        Ok(client.pull_requests(&path)?)
+    })
+    .await
+}
+
+/// The branch new pull requests go into by default.
+#[tauri::command]
+#[specta::specta]
+async fn default_branch(app: tauri::AppHandle, session_id: u32) -> Result<String, IpcError> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let (client, _, path) = state.hosting_client(&*state.session(session_id)?)?;
+        Ok(client.default_branch(&path)?)
+    })
+    .await
+}
+
+/// Opens a pull request from a branch already pushed to `source_remote`.
+#[tauri::command]
+#[specta::specta]
+async fn create_pull_request(
+    app: tauri::AppHandle,
+    session_id: u32,
+    source_remote: String,
+    options: NewPullRequest,
+) -> Result<PullRequest, IpcError> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let session = state.session(session_id)?;
+        let (client, account, path) = state.hosting_client(&session)?;
+        let source = session
+            .remotes()?
+            .into_iter()
+            .find(|r| r.name == source_remote)
+            .and_then(|r| hosting::parse_remote(&r.push_url.or(r.fetch_url)?))
+            .filter(|r| r.is_on(&account.url))
+            .ok_or_else(|| {
+                IpcError::internal(format!("{source_remote} is not on {}", account.url))
+            })?;
+        Ok(client.create_pull_request(&path, &source.path, &options)?)
+    })
+    .await
+}
+
+// `source` is the branch if it is on `remote` too. Returns the local branch.
+network_command!(
+    checkout_pull_request(remote: String, provider: Provider, number: u32, source: Option<String>) -> String,
+    quiet: false,
+    |s, c, p| s.checkout_pull_request(
+        &PullRequestRef {
+            remote: &remote,
+            number,
+            pull_ref: &provider.pull_request_ref(number),
+            source: source.as_deref(),
+        },
+        c,
+        p,
+    )
+);
 
 session_command!(uses_lfs() -> bool, |s| Ok::<_, IpcError>(s.uses_lfs()));
 session_command!(lfs_info() -> LfsInfo, |s| s.lfs_info());
@@ -762,6 +1001,17 @@ fn specta_builder() -> Builder<tauri::Wry> {
             remove_worktree,
             lock_worktree,
             prune_worktrees,
+            accounts,
+            browser_sign_in_providers,
+            sign_in_with_token,
+            sign_in_with_browser,
+            remove_account,
+            open_web_page,
+            hosted_repo,
+            pull_requests,
+            default_branch,
+            create_pull_request,
+            checkout_pull_request,
             uses_lfs,
             lfs_info,
             lfs_install,

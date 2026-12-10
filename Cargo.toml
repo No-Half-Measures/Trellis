@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["src-tauri", "crates/git-core", "crates/graph", "crates/pty"]
+members = ["src-tauri", "crates/git-core", "crates/graph", "crates/hosting", "crates/pty"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,6 +11,7 @@ repository = ""
 [workspace.dependencies]
 git-core = { path = "crates/git-core" }
 graph = { path = "crates/graph" }
+hosting = { path = "crates/hosting" }
 pty = { path = "crates/pty" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

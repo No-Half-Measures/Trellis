@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { commands } from "./bindings";
+import { AccountsDialog } from "./components/AccountsDialog";
 import { AskpassDialog } from "./components/AskpassDialog";
 import { CommandPalette } from "./components/CommandPalette";
 import { EditorDialog } from "./components/EditorDialog";
@@ -32,6 +33,9 @@ export default function App() {
   const startupDone = useRef(false);
   const [palette, setPalette] = useState<PaletteItem[] | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [accountsOpen, setAccountsOpen] = useState(false);
+  /** Bumped when hosting accounts change. */
+  const [accountsTick, setAccountsTick] = useState(0);
   const repoView = useRef<RepoHandle>(null);
   const shortcuts = useShortcuts();
 
@@ -92,6 +96,7 @@ export default function App() {
   const allCommands = (): CommandMap => ({
     "app.palette": { run: () => void openPalette() },
     "app.shortcuts": { run: () => setShortcutsOpen(true) },
+    "app.accounts": { run: () => setAccountsOpen(true) },
     "app.open": {
       run: async () => {
         const dir = await pickFolder("Open repository");
@@ -189,6 +194,8 @@ export default function App() {
             repo={t}
             active={t.sessionId === active}
             onOpen={(path) => void openPath(path)}
+            accountsTick={accountsTick}
+            onAccounts={() => setAccountsOpen(true)}
           />
         ))}
         {!current && (
@@ -220,6 +227,12 @@ export default function App() {
       </footer>
       {palette && <CommandPalette items={palette} onClose={() => setPalette(null)} />}
       {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
+      {accountsOpen && (
+        <AccountsDialog
+          onChanged={() => setAccountsTick((t) => t + 1)}
+          onClose={() => setAccountsOpen(false)}
+        />
+      )}
       <EditorDialog />
       <AskpassDialog />
     </div>

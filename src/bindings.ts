@@ -87,6 +87,26 @@ export const commands = {
 	removeWorktree: (sessionId: number, path: string, force: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_worktree", { sessionId, path, force }, options),
 	lockWorktree: (sessionId: number, path: string, locked: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("lock_worktree", { sessionId, path, locked }, options),
 	pruneWorktrees: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("prune_worktrees", { sessionId }, options),
+	accounts: (options?: InvokeOptions) => __TAURI_INVOKE<Account[]>("accounts", undefined, options),
+	/**  The providers whose public server this build can sign in to in the browser. */
+	browserSignInProviders: (options?: InvokeOptions) => __TAURI_INVOKE<Provider[]>("browser_sign_in_providers", undefined, options),
+	/**  Signs in to `server` with a personal access token. */
+	signInWithToken: (provider: Provider, server: string, token: string, options?: InvokeOptions) => __TAURI_INVOKE<Account>("sign_in_with_token", { provider, server, token }, options),
+	/**
+	 *  Signs in to github.com or gitlab.com. `on_code` gets the code the user
+	 *  has to enter in the browser.
+	 */
+	signInWithBrowser: (opId: number, provider: Provider, onCode: Channel<DeviceCode>, options?: InvokeOptions) => __TAURI_INVOKE<Account>("sign_in_with_browser", { opId, provider, onCode }, options),
+	removeAccount: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_account", { id }, options),
+	/**  Opens a web page in the default browser. */
+	openWebPage: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_web_page", { url }, options),
+	hostedRepo: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<HostedRepo_Serialize | null>("hosted_repo", { sessionId }, options),
+	pullRequests: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<PullRequest[]>("pull_requests", { sessionId }, options),
+	/**  The branch new pull requests go into by default. */
+	defaultBranch: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<string>("default_branch", { sessionId }, options),
+	/**  Opens a pull request from a branch already pushed to `source_remote`. */
+	createPullRequest: (sessionId: number, sourceRemote: string, options: NewPullRequest, _options?: InvokeOptions) => __TAURI_INVOKE<PullRequest>("create_pull_request", { sessionId, sourceRemote, options }, _options),
+	checkoutPullRequest: (sessionId: number, opId: number, remote: string, provider: Provider, number: number, source: string | null, onProgress: Channel<Progress_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<string>("checkout_pull_request", { sessionId, opId, remote, provider, number, source, onProgress }, options),
 	usesLfs: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("uses_lfs", { sessionId }, options),
 	lfsInfo: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<LfsInfo_Serialize>("lfs_info", { sessionId }, options),
 	lfsInstall: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("lfs_install", { sessionId }, options),
@@ -116,6 +136,15 @@ export const events = {
 };
 
 /* Types */
+export type Account = {
+	/**  `login@host` */
+	id: string,
+	provider: Provider,
+	/**  The server, such as `https://github.com`. */
+	url: string,
+	login: string,
+};
+
 /**  git or ssh is waiting for an answer to `prompt`; reply with `askpass_reply`. */
 export type AskpassPrompt = {
 	id: number,
@@ -283,6 +312,12 @@ export type ConflictFile_Serialize = {
 	 *  not UTF-8 text (or is in LFS); then only a whole-file choice is possible.
 	 */
 	chunks: MergeChunk[] | null,
+};
+
+/**  What the user needs to finish signing in. */
+export type DeviceCode = {
+	userCode: string,
+	url: string,
 };
 
 export type DiffLine = DiffLine_Serialize | DiffLine_Deserialize;
@@ -493,6 +528,31 @@ export type HelperClosed = {
 	id: number,
 };
 
+/**  Where a repository is hosted. */
+export type HostedRepo = HostedRepo_Serialize | HostedRepo_Deserialize;
+
+/**  Where a repository is hosted. */
+export type HostedRepo_Deserialize = {
+	/**  The remote that pull requests go to. */
+	remote: string,
+	provider: Provider,
+	host: string,
+	path: string,
+	/**  Id of the account to use; `None` when not signed in to the host. */
+	account?: string | null,
+};
+
+/**  Where a repository is hosted. */
+export type HostedRepo_Serialize = {
+	/**  The remote that pull requests go to. */
+	remote: string,
+	provider: Provider,
+	host: string,
+	path: string,
+	/**  Id of the account to use; `None` when not signed in to the host. */
+	account: string | null,
+};
+
 export type Hunk = Hunk_Serialize | Hunk_Deserialize;
 
 /**  Lines chosen in one hunk. `lines: None` selects the whole hunk. */
@@ -653,6 +713,14 @@ export type MergeMode =
 /**  Stage the combined changes without committing. */
 "squash";
 
+export type NewPullRequest = {
+	title: string,
+	body: string,
+	sourceBranch: string,
+	targetBranch: string,
+	draft: boolean,
+};
+
 export type OpControl = "continue" | "skip" | "abort";
 
 export type OpKind = "merge" | "rebase" | "cherryPick" | "revert" | "bisect";
@@ -705,12 +773,16 @@ export type Profile_Deserialize = {
 	id: string,
 	label: string,
 	identity: Identity_Deserialize,
+	/**  Ids of the hosting accounts to prefer in repositories using it. */
+	accounts?: string[],
 };
 
 export type Profile_Serialize = {
 	id: string,
 	label: string,
 	identity: Identity_Serialize,
+	/**  Ids of the hosting accounts to prefer in repositories using it. */
+	accounts: string[],
 };
 
 /**  Progress of a long-running command, parsed from git's `--progress` output. */
@@ -739,9 +811,25 @@ export type PromptKind =
 /**  A yes/no question, such as ssh's unknown host key check. */
 "confirm";
 
+export type Provider = "gitHub" | "gitLab";
+
 export type PullMode = 
 /**  Only fast-forward; fail if the branches have diverged. */
 "fastForwardOnly" | "merge" | "rebase";
+
+/**  An open pull request. */
+export type PullRequest = {
+	number: number,
+	title: string,
+	author: string,
+	draft: boolean,
+	url: string,
+	headOid: string,
+	sourceBranch: string,
+	targetBranch: string,
+	/**  The source branch is in another repository. */
+	fromFork: boolean,
+};
 
 export type PushOptions = PushOptions_Serialize | PushOptions_Deserialize;
 

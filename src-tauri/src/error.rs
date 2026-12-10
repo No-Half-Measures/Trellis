@@ -51,6 +51,16 @@ impl From<std::io::Error> for IpcError {
     }
 }
 
+impl From<hosting::Error> for IpcError {
+    fn from(err: hosting::Error) -> Self {
+        let mut ipc = Self::internal(err.to_string());
+        if matches!(err, hosting::Error::Cancelled) {
+            ipc.kind = ErrorKind::Cancelled;
+        }
+        ipc
+    }
+}
+
 impl From<git_core::Error> for IpcError {
     fn from(err: git_core::Error) -> Self {
         use git_core::Error as E;

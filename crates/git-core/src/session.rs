@@ -12,7 +12,7 @@ use crate::lfs::{self, LfsInfo, LfsLock};
 use crate::log::{self, Blame, FileHistoryEntry};
 use crate::patch::{self, DiffSide, HunkSelection, LineAction, WorkingDiff};
 use crate::refs::{self, RefList};
-use crate::remote::{self, PullMode, PushOptions, Remote};
+use crate::remote::{self, PullMode, PullRequestRef, PushOptions, Remote};
 use crate::repo::{self, RepoSummary};
 use crate::sequence::{self, MergeMode, OpControl, OpOutcome, OpState, ResetMode};
 use crate::status::{self, StatusFile, WorkingStatus};
@@ -654,6 +654,19 @@ impl Session {
             cancel,
             on_progress,
         )
+    }
+
+    /// See [`remote::checkout_pull_request`].
+    pub fn checkout_pull_request(
+        &self,
+        pull: &PullRequestRef<'_>,
+        cancel: &Cancel,
+        on_progress: impl FnMut(Progress),
+    ) -> Result<String> {
+        let label = format!("Check out pull request {}", pull.number);
+        self.tracked(label, Scope::REFS, || {
+            remote::checkout_pull_request(&self.git, &self.dir, pull, cancel, on_progress)
+        })
     }
 
     pub fn pull(

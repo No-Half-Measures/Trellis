@@ -82,9 +82,10 @@ are rough. Each phase ends with a usable build and a tagged pre-release.
 
 ## Phase 7 — GitHub & GitLab (3–4 weeks)
 
-- `crates/hosting`, device-flow auth, Credential Manager storage
-- PR/MR list, checkout, create; CI status on graph
-- Self-managed GitLab / GHES via PAT
+- [x] `crates/hosting`, device-flow auth, Credential Manager storage
+- [x] PR/MR list, checkout, create
+- CI status on graph
+- [x] Self-managed GitLab / GHES via PAT
 
 ## Phase 8 — v1.0 release (2 weeks)
 

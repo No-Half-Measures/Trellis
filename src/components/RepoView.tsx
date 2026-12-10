@@ -14,11 +14,14 @@ import type { DragItem, DropTarget } from "../lib/dnd";
 import { nextOpId } from "../lib/network";
 import {
   checkout,
+  checkoutPull,
   commitMenu,
+  createPull,
   dropMenu,
   fetchRemote,
   pull,
   PULL_MODE_KEY,
+  pullMenu,
   pullModePref,
   pushBranch,
   refMenu,
@@ -37,6 +40,7 @@ import type {
   GraphOptions,
   GraphRow,
   GraphSummary,
+  HostedRepo,
   OpControl,
   OpOutcome,
   OpState,
@@ -44,6 +48,7 @@ import type {
   Profile,
   Progress,
   PullMode,
+  PullRequest,
   RefList,
   Remote,
   RepoProfile,
@@ -85,6 +90,9 @@ const DEFAULT_OPTIONS: GraphOptions = {
 /** How often remotes are fetched in the background. */
 const AUTO_FETCH_MS = 10 * 60 * 1000;
 
+/** How often the open tab's pull requests are reloaded. */
+const PULLS_MS = 2 * 60 * 1000;
+
 const PULL_LABELS: Record<PullMode, string> = {
   fastForwardOnly: "Fast-forward only",
   merge: "Merge",
@@ -116,9 +124,14 @@ interface Props {
   active: boolean;
   /** Opens another repository folder in its own tab. */
   onOpen: (path: string) => void;
+  /** Changes when hosting accounts do. */
+  accountsTick: number;
+  /** Shows the hosting accounts. */
+  onAccounts: () => void;
 }
 
-export function RepoView({ ref, repo, active, onOpen }: Props) {
+export function RepoView(props: Props) {
+  const { ref, repo, active, onOpen, accountsTick, onAccounts } = props;
   const id = repo.sessionId;
   const [options, setOptions] = useState(DEFAULT_OPTIONS);
   const [reload, setReload] = useState(0);
@@ -192,6 +205,25 @@ export function RepoView({ ref, repo, active, onOpen }: Props) {
     () => commands.repoProfile(id),
     String(id),
   );
+  const hosted = useAsync<HostedRepo | null>(
+    `${id}:${reload}:${accountsTick}:${profileTick}`,
+    () => commands.hostedRepo(id),
+    String(id),
+  );
+  const account = hosted.data?.account ?? null;
+  const [pullsTick, setPullsTick] = useState(0);
+  const reloadPulls = () => setPullsTick((t) => t + 1);
+  const pullsKey = `${id}:${hosted.data?.remote}:${hosted.data?.path}:${account}`;
+  const pulls = useAsync<PullRequest[]>(
+    account && `${pullsKey}:${accountsTick}:${pullsTick}`,
+    () => commands.pullRequests(id),
+    pullsKey,
+  );
+  useEffect(() => {
+    if (!active || !account) return;
+    const timer = setInterval(() => setPullsTick((t) => t + 1), PULLS_MS);
+    return () => clearInterval(timer);
+  }, [active, account]);
   const selectedCommit = useAsync<GraphRow | undefined>(
     selected && graph.data ? `${graphKey}:${selected.row}:${selected.oid}` : null,
     async () =>
@@ -231,7 +263,7 @@ export function RepoView({ ref, repo, active, onOpen }: Props) {
         after?.undo && Number(after.undo.id) > Number(before?.undo?.id ?? 0) ? after.undo : null;
       const action = recorded ? { label: "Undo", onClick: () => void step(false) } : undefined;
       if (done)
-        push({ kind: "info", ...(typeof done === "string" ? { text: done } : done), action });
+        push({ kind: "info", action, ...(typeof done === "string" ? { text: done } : done) });
       else if (recorded) push({ kind: "info", text: recorded.label, action });
       return result;
     } catch (err) {
@@ -322,6 +354,9 @@ export function RepoView({ ref, repo, active, onOpen }: Props) {
     worktrees: worktrees.data ?? [],
     submodules: submodules.data ?? [],
     root: repo.path,
+    hosted: hosted.data ?? null,
+    pulls: pulls.data ?? [],
+    reloadPulls,
     openPath: onOpen,
     openDialog: setDialog,
     onOutcome,
@@ -409,11 +444,14 @@ export function RepoView({ ref, repo, active, onOpen }: Props) {
   };
 
   /** Selects `oid` if it is in the current graph. */
-  const jumpToOid = async (oid: string) => {
+  const jumpToOid = async (
+    oid: string,
+    missing = "That commit is not in the graph. It may be hidden by a filter.",
+  ) => {
     setFile(null);
     const row = await commands.rowOf(id, oid).catch(() => null);
     if (row === null) {
-      setMessage("That commit is not in the graph. It may be hidden by a filter.");
+      setMessage(missing);
     } else {
       setMessage(null);
       jumpToRow(row, oid);
@@ -515,6 +553,7 @@ export function RepoView({ ref, repo, active, onOpen }: Props) {
       run: () => {
         setReload((r) => r + 1);
         setWorkTick((t) => t + 1);
+        reloadPulls();
       },
     },
     "repo.fetch": write(hasRemotes, () => void fetchRemote(actions, null)),
@@ -529,6 +568,10 @@ export function RepoView({ ref, repo, active, onOpen }: Props) {
     "repo.pushTo": write(
       hasRemotes && headBranch,
       () => headBranch && setDialog({ kind: "push", branch: headBranch.name }),
+    ),
+    "repo.createPull": write(
+      account && headBranch,
+      () => headBranch && void createPull(actions, headBranch),
     ),
     "repo.addRemote": write(true, () => setDialog({ kind: "addRemote" })),
     "submodule.add": write(true, () => setDialog({ kind: "addSubmodule" })),
@@ -922,6 +965,19 @@ export function RepoView({ ref, repo, active, onOpen }: Props) {
           onWorktreeMenu={(w, x, y) => setMenu({ x, y, items: worktreeMenu(actions, w) })}
           onOpenWorktree={(w) => onOpen(w.path)}
           onAddWorktree={repoCommands["branch.worktree"].run}
+          hosted={hosted.data ?? null}
+          pulls={pulls.data}
+          pullsError={pulls.error}
+          onPullMenu={(p, x, y) => setMenu({ x, y, items: pullMenu(actions, p) })}
+          onPull={(p) =>
+            void jumpToOid(
+              p.headOid,
+              `The newest commit of #${p.number} is not in the graph. Fetch, or check it out to see it.`,
+            )
+          }
+          onCheckoutPull={(p) => void checkoutPull(actions, p)}
+          onCreatePull={repoCommands["repo.createPull"].run}
+          onAccounts={onAccounts}
           submodules={submodules.data ?? []}
           dirtySubmodules={status.data?.dirtySubmodules ?? []}
           onSubmoduleMenu={(s, x, y) => setMenu({ x, y, items: submoduleMenu(actions, s) })}

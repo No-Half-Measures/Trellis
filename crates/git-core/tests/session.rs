@@ -2077,3 +2077,126 @@ mod lfs {
         assert!(s.lfs_info().unwrap().files[0].downloaded);
     }
 }
+
+mod pull_requests {
+    use super::*;
+    use git_core::{Error, PullRequestRef};
+
+    const PULL: &str = "refs/pull/5/head";
+
+    /// A repository with `origin`, where pull request 5 is branch `work`.
+    fn fixture() -> (Fixture, Fixture, String) {
+        let origin = Fixture::new();
+        origin.commit("a.txt", "1", "c1");
+        origin.run(&["checkout", "-qb", "work"]);
+        let first = update(&origin, "2");
+        let f = Fixture::new();
+        f.run(&["remote", "add", "origin", origin.path().to_str().unwrap()]);
+        f.run(&["pull", "-q", "origin", "main"]);
+        (origin, f, first)
+    }
+
+    fn update(origin: &Fixture, text: &str) -> String {
+        let oid = origin.commit("a.txt", text, text);
+        origin.run(&["update-ref", PULL, "HEAD"]);
+        oid
+    }
+
+    fn checkout(f: &Fixture, source: Option<&str>) -> Result<String, Error> {
+        f.session().checkout_pull_request(
+            &PullRequestRef {
+                remote: "origin",
+                number: 5,
+                pull_ref: PULL,
+                source,
+            },
+            &Cancel::default(),
+            |_| {},
+        )
+    }
+
+    #[test]
+    fn from_a_fork() {
+        let (origin, f, first) = fixture();
+        // What another fetch left behind must not matter.
+        f.run(&["fetch", "-q", "origin", "main"]);
+        assert_eq!(checkout(&f, None).unwrap(), "pr/5");
+        assert_eq!(f.run(&["rev-parse", "HEAD"]), first);
+        assert_eq!(f.run(&["branch", "--show-current"]), "pr/5");
+        assert_eq!(f.run(&["for-each-ref", "refs/trellis/fetch"]), "");
+        f.session().refs().unwrap();
+
+        // Updates, both from elsewhere and while checked out.
+        let second = update(&origin, "3");
+        f.run(&["checkout", "-q", "main"]);
+        checkout(&f, None).unwrap();
+        assert_eq!(f.run(&["rev-parse", "HEAD"]), second);
+        let third = update(&origin, "4");
+        checkout(&f, None).unwrap();
+        assert_eq!(f.run(&["rev-parse", "pr/5"]), third);
+        assert_eq!(f.run(&["status", "--porcelain"]), "");
+
+        // A local commit on top is kept.
+        let mine = f.commit("b.txt", "mine", "mine");
+        checkout(&f, None).unwrap();
+        assert_eq!(f.run(&["rev-parse", "HEAD"]), mine);
+    }
+
+    #[test]
+    fn from_the_same_repository() {
+        let (origin, f, first) = fixture();
+        assert_eq!(checkout(&f, Some("work")).unwrap(), "work");
+        assert_eq!(f.run(&["rev-parse", "HEAD"]), first);
+        assert_eq!(
+            f.run(&["rev-parse", "--abbrev-ref", "work@{upstream}"]),
+            "origin/work"
+        );
+        let second = update(&origin, "3");
+        f.run(&["checkout", "-q", "main"]);
+        checkout(&f, Some("work")).unwrap();
+        assert_eq!(f.run(&["rev-parse", "HEAD"]), second);
+    }
+
+    #[test]
+    fn leaves_unrelated_branches_alone() {
+        let (_origin, f, first) = fixture();
+        f.run(&["branch", "work"]);
+        assert_eq!(checkout(&f, Some("work")).unwrap(), "pr/5");
+        assert_eq!(f.run(&["rev-parse", "HEAD"]), first);
+        assert_eq!(f.run(&["rev-parse", "work"]), f.run(&["rev-parse", "main"]));
+
+        let (_origin, f, _) = fixture();
+        f.run(&["branch", "pr/5"]);
+        assert!(matches!(checkout(&f, None), Err(Error::Refused(_))));
+    }
+
+    #[test]
+    fn failing_changes_nothing() {
+        let (origin, f, _) = fixture();
+        checkout(&f, None).unwrap();
+        let mine = f.commit("b.txt", "mine", "mine");
+        f.run(&["checkout", "-q", "main"]);
+        update(&origin, "3");
+        assert!(matches!(checkout(&f, None), Err(Error::Refused(_))));
+        assert_eq!(f.run(&["branch", "--show-current"]), "main");
+        assert_eq!(f.run(&["rev-parse", "pr/5"]), mine);
+
+        let (origin, f, first) = fixture();
+        checkout(&f, None).unwrap();
+        f.run(&["checkout", "-q", "main"]);
+        update(&origin, "3");
+        f.write("a.txt", "uncommitted");
+        assert!(checkout(&f, None).is_err());
+        assert_eq!(f.run(&["branch", "--show-current"]), "main");
+        assert_eq!(f.run(&["rev-parse", "pr/5"]), first);
+    }
+
+    #[test]
+    fn can_be_undone() {
+        let (_origin, f, _) = fixture();
+        checkout(&f, None).unwrap();
+        f.session().undo().unwrap();
+        assert_eq!(f.run(&["branch", "--show-current"]), "main");
+        assert_eq!(f.run(&["branch", "--list", "pr/5"]), "");
+    }
+}

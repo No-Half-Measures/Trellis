@@ -98,6 +98,111 @@ pub(crate) fn fetch(
     git.run_progress(dir, args, cancel, on_progress)
 }
 
+pub struct PullRequestRef<'a> {
+    pub remote: &'a str,
+    pub number: u32,
+    /// Where `remote` keeps its commits, such as `refs/pull/5/head`.
+    pub pull_ref: &'a str,
+    /// Its branch, if that is on `remote` too.
+    pub source: Option<&'a str>,
+}
+
+/// Checks out a pull request and returns the local branch. A source branch on
+/// `remote` is used like any other remote branch. Without one, or if the local
+/// branch of that name is something else, it becomes `pr/N`.
+///
+/// A branch from an earlier checkout is fast-forwarded. Nothing changes if
+/// this fails.
+pub(crate) fn checkout_pull_request(
+    git: &Git,
+    dir: &Path,
+    pull: &PullRequestRef<'_>,
+    cancel: &Cancel,
+    on_progress: impl FnMut(Progress),
+) -> Result<String> {
+    let PullRequestRef {
+        remote,
+        number,
+        pull_ref,
+        source,
+    } = *pull;
+    let output = |args: &[&str]| {
+        git.run(dir, args)
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+    };
+    let local = |branch: &str| {
+        let name = format!("refs/heads/{branch}");
+        output(&["rev-parse", "--verify", "--quiet", &name]).ok()
+    };
+    let tracks = |branch: &str, head_ref: &str| {
+        let config = |key: &str| output(&["config", "--get", &format!("branch.{branch}.{key}")]);
+        config("remote").is_ok_and(|r| r == remote) && config("merge").is_ok_and(|m| m == head_ref)
+    };
+
+    let head_ref = match source {
+        Some(source) => {
+            check_name(source)?;
+            format!("refs/heads/{source}")
+        }
+        None => pull_ref.to_owned(),
+    };
+    let fallback = format!("pr/{number}");
+    let branch = source
+        .filter(|s| local(s).is_none() || tracks(s, &head_ref))
+        .unwrap_or(&fallback);
+    let current = local(branch);
+    if current.is_some() && !tracks(branch, &head_ref) {
+        return Err(Error::Refused(format!(
+            "The branch {branch} already exists and belongs to something else."
+        )));
+    }
+
+    // Other fetches, such as the automatic ones, also write FETCH_HEAD.
+    let fetched = format!("refs/trellis/fetch/{}", std::process::id());
+    let refspec = format!("+{head_ref}:{fetched}");
+    git.run_progress(
+        dir,
+        [
+            "fetch",
+            "--progress",
+            "--no-write-fetch-head",
+            "--end-of-options",
+            remote,
+            &refspec,
+        ],
+        cancel,
+        on_progress,
+    )?;
+    let oid = output(&["rev-parse", "--verify", &format!("{fetched}^{{commit}}")]);
+    let _ = git.run(dir, ["update-ref", "-d", &fetched]);
+    let oid = oid?;
+
+    let is_ancestor =
+        |a: &str, b: &str| git.run(dir, ["merge-base", "--is-ancestor", a, b]).is_ok();
+    match &current {
+        // Has local commits on top.
+        Some(current) if is_ancestor(&oid, current) => {
+            git.run(dir, ["switch", "--end-of-options", branch])?;
+        }
+        Some(current) if !is_ancestor(current, &oid) => {
+            return Err(Error::Refused(format!(
+                "Your branch {branch} and the pull request have diverged. Check out the branch \
+                 to merge them yourself, or delete it to get the pull request's version."
+            )));
+        }
+        // Moves the branch and the files in one step, or fails without either.
+        _ => {
+            git.run(dir, ["switch", "--no-track", "-C", branch, &oid])?;
+        }
+    }
+    if current.is_none() {
+        for (key, value) in [("remote", remote), ("merge", &head_ref)] {
+            git.run(dir, ["config", &format!("branch.{branch}.{key}"), value])?;
+        }
+    }
+    Ok(branch.to_owned())
+}
+
 #[derive(Debug, Clone, Copy, Default, Deserialize, specta::Type, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum PullMode {

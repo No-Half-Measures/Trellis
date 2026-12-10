@@ -26,7 +26,9 @@ export interface RunOptions<T> {
   /** The operation moves refs, so the graph and branch list reload. */
   refs?: boolean;
   /** Toast shown on success. */
-  success?: (result: T) => string | { text: string; detail?: string };
+  success?: (
+    result: T,
+  ) => string | { text: string; detail?: string; action?: { label: string; onClick: () => void } };
 }
 
 /** Runs a repository write, reporting failures as toasts and refreshing afterwards. */
@@ -51,6 +53,8 @@ export type {
 export type LfsInfo = B.LfsInfo_Serialize;
 export type LfsLock = B.LfsLock_Serialize;
 export type { LfsFile } from "../bindings";
+export type HostedRepo = B.HostedRepo_Serialize;
+export type { Account, DeviceCode, Provider, PullRequest } from "../bindings";
 export type Submodule = B.Submodule_Serialize;
 export type SubmoduleChange = B.SubmoduleChange_Serialize;
 export type Worktree = B.Worktree_Serialize;

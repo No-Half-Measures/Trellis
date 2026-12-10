@@ -1,8 +1,16 @@
 import { FormEvent, ReactNode, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { commands } from "../bindings";
-import { folderName, push, type ActionContext } from "../lib/repoActions";
-import type { MergeMode, Remote, ResetMode } from "../lib/types";
+import {
+  folderName,
+  openWebPage,
+  pullName,
+  pullSource,
+  push,
+  splitRemoteRef,
+  type ActionContext,
+} from "../lib/repoActions";
+import type { BranchRef, HostedRepo, MergeMode, Remote, ResetMode } from "../lib/types";
 
 export type DialogSpec =
   | { kind: "createBranch"; start: string; label: string }
@@ -16,6 +24,14 @@ export type DialogSpec =
   /** Checks out `branch`, or a new branch at `start` (no branch if its name is left empty). */
   | { kind: "addWorktree"; branch: string | null; start: string; label: string; name: string }
   | { kind: "addSubmodule" }
+  | {
+      kind: "createPull";
+      branch: BranchRef;
+      hosted: HostedRepo;
+      target: string;
+      title: string;
+      body: string;
+    }
   | { kind: "addRemote" }
   | { kind: "editRemote"; remote: Remote }
   | { kind: "renameRemote"; name: string };
@@ -37,6 +53,8 @@ const initialName = (spec: DialogSpec) => {
       return spec.branch;
     case "addWorktree":
       return spec.name;
+    case "createPull":
+      return spec.title;
     default:
       return "";
   }
@@ -69,7 +87,9 @@ export function RepoDialog({ ctx, spec, onClose }: Props) {
     ),
   ].join("-");
   const repoFolder = folderName(url.trim()).replace(/[.]git$/, "");
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState(spec.kind === "createPull" ? spec.body : "");
+  const [target, setTarget] = useState(spec.kind === "createPull" ? spec.target : "");
+  const [draft, setDraft] = useState(false);
   const [checkout, setCheckout] = useState(true);
   const [reset, setReset] = useState<ResetMode>("mixed");
   const [merge, setMerge] = useState<MergeMode>("default");
@@ -157,6 +177,34 @@ export function RepoDialog({ ctx, spec, onClose }: Props) {
           { refs: true, success: () => `Created ${path}` },
         );
         if (ok !== undefined && openAfter) ctx.openPath(path);
+        break;
+      }
+      case "createPull": {
+        const { needsPush, ...source } = pullSource(ctx, spec.branch);
+        // `undefined` is a failed push, `null` a rejected one the user did not force.
+        if (
+          needsPush &&
+          (await push(ctx, { ...source, remoteBranch: source.branch, force: false })) == null
+        )
+          return;
+        ok = await run(
+          `Creating ${pullName(spec.hosted)}`,
+          () =>
+            commands.createPullRequest(id, source.remote, {
+              title: n,
+              body: message,
+              sourceBranch: source.branch,
+              targetBranch: target.trim(),
+              draft,
+            }),
+          {
+            success: (p) => ({
+              text: `Created #${p.number}`,
+              action: { label: "Open in browser", onClick: () => void openWebPage(ctx, p.url) },
+            }),
+          },
+        );
+        if (ok !== undefined) ctx.reloadPulls();
         break;
       }
       case "addSubmodule": {
@@ -446,6 +494,63 @@ export function RepoDialog({ ctx, spec, onClose }: Props) {
         </>
       );
       break;
+    case "createPull": {
+      const source = pullSource(ctx, spec.branch);
+      title = `Create ${pullName(spec.hosted)}`;
+      action = source.needsPush ? "Push and create" : "Create";
+      const same = source.remote === spec.hosted.remote && source.branch === target.trim();
+      valid &&= target.trim() !== "" && source.remote !== "" && !same;
+      body = (
+        <>
+          <p className="muted">
+            From {source.remote}/{source.branch}
+            {source.needsPush && !same && ", which is pushed first"}
+          </p>
+          {same && (
+            <p className="warn">
+              {source.branch} cannot go into itself. Create a branch for your changes first.
+            </p>
+          )}
+          {nameField("Title")}
+          <label className="field">
+            Description
+            <textarea
+              rows={6}
+              value={message}
+              onChange={(e) => setMessage(e.currentTarget.value)}
+            />
+          </label>
+          <label className="field">
+            Into branch
+            <input
+              value={target}
+              onChange={(e) => setTarget(e.currentTarget.value)}
+              list="pull-targets"
+              spellCheck={false}
+            />
+          </label>
+          <datalist id="pull-targets">
+            {(ctx.refs?.remote ?? []).flatMap((r) => {
+              const split = splitRemoteRef(ctx.remotes, r.name);
+              return split?.[0] === spec.hosted.remote ? (
+                <option key={r.name} value={split[1]} />
+              ) : (
+                []
+              );
+            })}
+          </datalist>
+          <label className="toggle">
+            <input
+              type="checkbox"
+              checked={draft}
+              onChange={(e) => setDraft(e.currentTarget.checked)}
+            />
+            Draft
+          </label>
+        </>
+      );
+      break;
+    }
     case "addSubmodule":
       title = "Add submodule";
       action = "Add";

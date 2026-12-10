@@ -1809,3 +1809,25 @@ button.danger-button {
 .lfs-sections .field-row .toggle {
   padding-bottom: 6px;
 }
+
+.modal > form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.device-code code {
+  display: block;
+  padding: 10px;
+  font-size: 22px;
+  letter-spacing: 2px;
+  text-align: center;
+  user-select: all;
+}
+
+.side-note {
+  margin: 0;
+  padding: 2px 8px 4px 20px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}

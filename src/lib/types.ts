@@ -48,6 +48,9 @@ export type {
   ResetMode,
   Resolution,
 } from "../bindings";
+export type Profile = B.Profile_Serialize;
+export type RepoProfile = B.RepoProfile_Serialize;
+export type { SigningFormat } from "../bindings";
 export type Remote = B.Remote_Serialize;
 export type PushOptions = B.PushOptions_Deserialize;
 

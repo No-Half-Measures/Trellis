@@ -17,7 +17,7 @@ use git_core::{
 };
 use helper::{AskpassPrompt, EditRequest, HelperClosed, HelperEvent, HelperServer};
 use serde::Serialize;
-use settings::{RecentRepo, Settings};
+use settings::{Profile, RecentRepo, Settings};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager};
 use tauri_specta::{Builder, Event, collect_commands, collect_events};
@@ -89,9 +89,18 @@ impl AppState {
             .ok_or_else(|| IpcError::internal(format!("no open repository with id {id}")))
     }
 
+    /// Gives every open repository its profile's current identity.
+    fn apply_profiles(&self) {
+        for repo in self.sessions.lock().expect("sessions lock").values() {
+            let profile = self.settings.repo_profile(repo.session.dir());
+            repo.session.set_identity(profile.map(|p| p.identity));
+        }
+    }
+
     fn open(&self, app: &AppHandle, path: &Path) -> Result<OpenedRepo, IpcError> {
         let (session, summary) = Session::open(self.git()?, path)?;
         let root = session.dir().to_owned();
+        session.set_identity(self.settings.repo_profile(&root).map(|p| p.identity));
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let app = app.clone();
         // Without a watcher the app still works; the user refreshes with F5.
@@ -141,6 +150,15 @@ struct OpenedRepo {
     summary: RepoSummary,
 }
 
+#[derive(Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+struct RepoProfile {
+    /// The profile chosen for this repository.
+    profile: Option<Profile>,
+    /// The `Name <email>` new commits get, from the profile or git's config.
+    identity: Option<String>,
+}
+
 /// Something outside the app (or a write by it) changed the repository.
 #[derive(Clone, Serialize, specta::Type, tauri_specta::Event)]
 #[serde(rename_all = "camelCase")]
@@ -188,6 +206,52 @@ fn recent_repos(state: State<'_>) -> Vec<RecentRepo> {
 #[specta::specta]
 fn remove_recent_repo(state: State<'_>, path: PathBuf) {
     state.settings.remove_recent(&path);
+}
+
+#[tauri::command]
+#[specta::specta]
+fn profiles(state: State<'_>) -> Vec<Profile> {
+    state.settings.profiles()
+}
+
+#[tauri::command]
+#[specta::specta]
+fn save_profile(state: State<'_>, profile: Profile) -> Result<(), IpcError> {
+    let saved = state.settings.save_profile(profile);
+    state.apply_profiles();
+    Ok(saved?)
+}
+
+#[tauri::command]
+#[specta::specta]
+fn delete_profile(state: State<'_>, id: String) -> Result<(), IpcError> {
+    let saved = state.settings.delete_profile(&id);
+    state.apply_profiles();
+    Ok(saved?)
+}
+
+/// Uses profile `id` for the repository; `None` goes back to git's config.
+#[tauri::command]
+#[specta::specta]
+fn set_repo_profile(state: State<'_>, session_id: u32, id: Option<String>) -> Result<(), IpcError> {
+    let session = state.session(session_id)?;
+    let saved = state.settings.set_repo_profile(session.dir(), id);
+    state.apply_profiles();
+    Ok(saved?)
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn repo_profile(app: tauri::AppHandle, session_id: u32) -> Result<RepoProfile, IpcError> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let session = state.session(session_id)?;
+        Ok(RepoProfile {
+            profile: state.settings.repo_profile(session.dir()),
+            identity: session.current_identity(),
+        })
+    })
+    .await
 }
 
 #[tauri::command]
@@ -417,6 +481,7 @@ session_command!(
     |s| s.resolve_conflict(&path, &resolution)
 );
 session_command!(merge_tool(path: String) -> (), |s| s.merge_tool(&path));
+session_command!(write_identity() -> (), |s| s.write_identity());
 session_command!(undo_state() -> UndoState, |s| Ok::<_, git_core::Error>(s.undo_state()));
 session_command!(undo() -> String, |s| s.undo());
 session_command!(redo() -> String, |s| s.redo());
@@ -434,6 +499,12 @@ fn specta_builder() -> Builder<tauri::Wry> {
             startup_paths,
             recent_repos,
             remove_recent_repo,
+            profiles,
+            save_profile,
+            delete_profile,
+            repo_profile,
+            set_repo_profile,
+            write_identity,
             open_repo,
             init_repo,
             clone_repo,

@@ -7,6 +7,7 @@ use crate::commit::{self, BlobContent, CommitDetails, CommitStats, FileDiff};
 use crate::conflict::{self, ConflictFile, Resolution};
 use crate::error::{Error, Result};
 use crate::history::{CommitGraph, GraphOptions, GraphRow, GraphSummary};
+use crate::identity::{self, Identity};
 use crate::log::{self, Blame, FileHistoryEntry};
 use crate::patch::{self, DiffSide, HunkSelection, LineAction, WorkingDiff};
 use crate::refs::{self, RefList};
@@ -44,7 +45,7 @@ impl Session {
         let repo = gix::ThreadSafeRepository::open(&summary.git_dir).map_err(Error::gix)?;
         let session = Self {
             repo,
-            git,
+            git: git.detached(),
             dir,
             graph: RwLock::new(None),
             write: Mutex::new(()),
@@ -56,6 +57,26 @@ impl Session {
     /// Working tree root, or the git dir for bare repositories.
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// Makes commits as `identity`, or as configured in git with `None`.
+    pub fn set_identity(&self, identity: Option<Identity>) {
+        self.git.set_identity(identity);
+    }
+
+    /// The `Name <email>` new commits get, if git knows one.
+    pub fn current_identity(&self) -> Option<String> {
+        identity::current(&self.git, &self.dir)
+    }
+
+    /// Stores the identity set with [`Session::set_identity`] in the
+    /// repository's config, so other git tools use it too.
+    pub fn write_identity(&self) -> Result<()> {
+        let identity = self
+            .git
+            .identity()
+            .ok_or_else(|| Error::Refused("No profile is selected.".into()))?;
+        self.write(|| identity::write_config(&self.git, &self.dir, &identity))
     }
 
     fn repo(&self) -> gix::Repository {

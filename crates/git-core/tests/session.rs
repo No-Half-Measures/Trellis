@@ -1730,3 +1730,124 @@ mod undo {
         assert_eq!(s.refs().unwrap().local.len(), 2);
     }
 }
+
+mod identity {
+    use super::*;
+    use git_core::{CommitOptions, Error, Identity, Signing, SigningFormat};
+
+    fn bob(signing: Option<Signing>) -> Identity {
+        Identity {
+            name: "Bob".into(),
+            email: "bob@example.invalid".into(),
+            signing,
+        }
+    }
+
+    fn commit(f: &Fixture, s: &Session, text: &str) {
+        f.write("a.txt", text);
+        s.stage(&[]).unwrap();
+        s.commit("change", &CommitOptions::default()).unwrap();
+    }
+
+    fn idents(f: &Fixture) -> String {
+        f.run(&["log", "-1", "--format=%an %ae %cn %ce"])
+    }
+
+    const ANN: &str = "Ann ann@example.invalid Ann ann@example.invalid";
+    const BOB: &str = "Bob bob@example.invalid Bob bob@example.invalid";
+
+    #[test]
+    fn applies_per_session_without_touching_config() {
+        let f = Fixture::new();
+        // More specific than user.*, so it must be overridden too.
+        f.run(&["config", "author.email", "ann@example.invalid"]);
+        let (s, other) = (f.session(), f.session());
+        s.set_identity(Some(bob(None)));
+        assert_eq!(
+            s.current_identity().as_deref(),
+            Some("Bob <bob@example.invalid>")
+        );
+        commit(&f, &s, "1");
+        assert_eq!(idents(&f), BOB);
+        commit(&f, &other, "2");
+        assert_eq!(idents(&f), ANN);
+
+        s.load_graph(&GraphOptions::default()).unwrap();
+        assert_eq!(s.search("@me").unwrap().len(), 1);
+
+        s.set_identity(None);
+        commit(&f, &s, "3");
+        assert_eq!(idents(&f), ANN);
+        assert_eq!(f.run(&["config", "user.name"]), "Ann");
+    }
+
+    #[test]
+    fn amending_keeps_the_author() {
+        let f = Fixture::new();
+        f.commit("a.txt", "1", "c1");
+        let s = f.session();
+        s.set_identity(Some(bob(None)));
+        let amend = CommitOptions {
+            amend: true,
+            ..Default::default()
+        };
+        s.commit("amended", &amend).unwrap();
+        assert_eq!(
+            idents(&f),
+            "Ann ann@example.invalid Bob bob@example.invalid"
+        );
+    }
+
+    #[test]
+    fn signs_with_an_ssh_key() {
+        let f = Fixture::new();
+        let keys = tempfile::tempdir().unwrap();
+        let key = keys.path().join("id");
+        // Git for Windows ships ssh-keygen on the PATH its aliases see.
+        f.run(&[
+            "-c",
+            "alias.keygen=!ssh-keygen",
+            "keygen",
+            "-q",
+            "-t",
+            "ed25519",
+            "-N",
+            "",
+            "-f",
+            &key.to_string_lossy().replace('\\', "/"),
+        ]);
+        let s = f.session();
+        s.set_identity(Some(bob(Some(Signing {
+            key: key.with_extension("pub").to_string_lossy().into_owned(),
+            format: SigningFormat::Ssh,
+        }))));
+        commit(&f, &s, "1");
+        assert!(
+            f.run(&["cat-file", "commit", "HEAD"])
+                .contains("BEGIN SSH SIGNATURE")
+        );
+    }
+
+    #[test]
+    fn writes_to_the_repo_config() {
+        let f = Fixture::new();
+        let s = f.session();
+        assert!(matches!(s.write_identity(), Err(Error::Refused(_))));
+
+        s.set_identity(Some(bob(Some(Signing {
+            key: "ABC123".into(),
+            format: SigningFormat::Gpg,
+        }))));
+        s.write_identity().unwrap();
+        assert_eq!(f.run(&["config", "--local", "user.name"]), "Bob");
+        assert_eq!(f.run(&["config", "--local", "user.signingkey"]), "ABC123");
+        assert_eq!(f.run(&["config", "--local", "commit.gpgsign"]), "true");
+
+        // A profile without a key must not keep signing with the old one.
+        s.set_identity(Some(bob(None)));
+        s.write_identity().unwrap();
+        s.write_identity().unwrap();
+        let config = f.run(&["config", "--local", "--list"]);
+        assert!(!config.contains("signingkey") && !config.contains("commit.gpgsign"));
+    }
+}

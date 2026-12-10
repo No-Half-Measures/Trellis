@@ -45,6 +45,12 @@ impl IpcError {
     }
 }
 
+impl From<std::io::Error> for IpcError {
+    fn from(err: std::io::Error) -> Self {
+        Self::internal(err.to_string())
+    }
+}
+
 impl From<git_core::Error> for IpcError {
     fn from(err: git_core::Error) -> Self {
         use git_core::Error as E;

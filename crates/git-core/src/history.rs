@@ -301,9 +301,8 @@ impl CommitGraph {
         let q = Query::parse(query);
         let me =
             q.me.then(|| {
-                repo.config_snapshot()
-                    .string("user.email")
-                    .map(|e| e.to_string().to_lowercase())
+                let out = git.run(dir, ["config", "user.email"]).ok()?;
+                Some(String::from_utf8_lossy(&out.stdout).trim().to_lowercase())
             })
             .flatten();
         if q.me && me.is_none() {

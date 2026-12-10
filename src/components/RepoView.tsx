@@ -27,10 +27,12 @@ import type {
   OpOutcome,
   OpState,
   OpenedRepo,
+  Profile,
   Progress,
   PullMode,
   RefList,
   Remote,
+  RepoProfile,
   Run,
   RunNetwork,
   RunOptions,
@@ -46,6 +48,7 @@ import { FileView, OpenFile } from "./FileView";
 import { Graph } from "./Graph";
 import { MergeEditor } from "./MergeEditor";
 import { OP_NAMES, OpBanner } from "./OpBanner";
+import { ProfilesDialog } from "./ProfilesDialog";
 import { RepoDialog, type DialogSpec } from "./RepoDialog";
 import { Sidebar } from "./Sidebar";
 import { Toasts, useToasts } from "./Toasts";
@@ -109,6 +112,9 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
   const [network, setNetwork] = useState<NetworkOp | null>(null);
   const [pullMode, setPullMode] = useState(pullModePref);
 
+  const [profilesOpen, setProfilesOpen] = useState(false);
+  const [profileTick, setProfileTick] = useState(0);
+
   const graphKey = `${id}:${reload}:${JSON.stringify(options)}`;
   const graph = useAsync<GraphSummary>(graphKey, () => commands.loadGraph(id, options));
   const refs = useAsync<RefList>(`${id}:${reload}`, () => commands.refs(id), String(id));
@@ -126,6 +132,17 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
   const undo = useAsync<UndoState>(
     `${id}:${reload}:${workTick}`,
     () => commands.undoState(id),
+    String(id),
+  );
+  // `active` is part of the keys because another tab may have edited the profiles.
+  const profiles = useAsync<Profile[]>(
+    `${active}:${profileTick}`,
+    () => commands.profiles(),
+    "profiles",
+  );
+  const profile = useAsync<RepoProfile>(
+    `${id}:${active}:${profileTick}`,
+    () => commands.repoProfile(id),
     String(id),
   );
   const conflicted =
@@ -259,6 +276,46 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
   const onDrop = (item: DragItem, target: DropTarget, x: number, y: number) => {
     const items = dropMenu(actions, item, target);
     if (items.length > 0 && busy === null) setMenu({ x, y, items });
+  };
+
+  const chooseProfile = async (profileId: string | null) => {
+    await run("Switching profile", () => commands.setRepoProfile(id, profileId));
+    setProfileTick((t) => t + 1);
+  };
+
+  const writeIdentity = async (current: Profile) => {
+    const ok = await confirm(
+      `Write “${current.label}” to this repository's .git/config? Its name, email and signing settings there are replaced, and other Git tools will use them.`,
+      { title: "Write to repository config", okLabel: "Write" },
+    );
+    if (!ok) return;
+    await run("Writing config", () => commands.writeIdentity(id), {
+      success: () => `Wrote ${current.label} to .git/config`,
+    });
+    setProfileTick((t) => t + 1);
+  };
+
+  const profileMenu = (x: number, y: number) => {
+    const current = profile.data?.profile ?? null;
+    const item = (p: Profile | null) => ({
+      label: `${p?.id === current?.id ? "✓ " : ""}${p?.label ?? "No profile (Git's own settings)"}`,
+      onSelect: () => void chooseProfile(p?.id ?? null),
+    });
+    setMenu({
+      x,
+      y,
+      items: [
+        item(null),
+        ...(profiles.data ?? []).map(item),
+        "separator",
+        {
+          label: "Write to repository config…",
+          disabled: current === null,
+          onSelect: () => current && void writeIdentity(current),
+        },
+        { label: "Manage profiles…", onSelect: () => setProfilesOpen(true) },
+      ],
+    });
   };
 
   const controlOp = async (action: OpControl) => {
@@ -567,6 +624,21 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
             </>
           )}
         </span>
+        <button
+          className="profile-button"
+          disabled={busy !== null}
+          title={
+            profile.data?.identity
+              ? `Committing as ${profile.data.identity}`
+              : "No name and email set for commits"
+          }
+          onClick={(e) => {
+            const { left, bottom } = e.currentTarget.getBoundingClientRect();
+            profileMenu(left, bottom + 4);
+          }}
+        >
+          {profile.data?.profile?.label ?? "No profile"} ▾
+        </button>
       </header>
 
       {refs.data ? (
@@ -735,6 +807,16 @@ export function RepoView({ repo, active }: { repo: OpenedRepo; active: boolean }
       <Toasts toasts={toasts} onDismiss={dismiss} />
       {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
       {dialog && <RepoDialog ctx={actions} spec={dialog} onClose={() => setDialog(null)} />}
+      {profilesOpen && profiles.data && (
+        <ProfilesDialog
+          sessionId={id}
+          repoName={repo.name}
+          profiles={profiles.data}
+          run={run}
+          onChanged={() => setProfileTick((t) => t + 1)}
+          onClose={() => setProfilesOpen(false)}
+        />
+      )}
     </div>
   );
 }

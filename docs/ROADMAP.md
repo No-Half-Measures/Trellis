@@ -70,7 +70,7 @@ are rough. Each phase ends with a usable build and a tagged pre-release.
 ## Phase 5 — Undo, profiles, productivity (2–3 weeks)
 
 - [x] Operation log, undo/redo, pinned snapshot refs
-- Profiles (identity, signing key) and per-repo default
+- [x] Profiles (identity, signing key) and per-repo default
 - Command palette (cmdk), rebindable shortcuts
 - Embedded terminal (`crates/pty` + xterm.js)
 

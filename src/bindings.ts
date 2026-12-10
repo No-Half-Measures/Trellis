@@ -11,6 +11,13 @@ export const commands = {
 	startupPaths: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("startup_paths", undefined, options),
 	recentRepos: (options?: InvokeOptions) => __TAURI_INVOKE<RecentRepo[]>("recent_repos", undefined, options),
 	removeRecentRepo: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("remove_recent_repo", { path }, options),
+	profiles: (options?: InvokeOptions) => __TAURI_INVOKE<Profile_Serialize[]>("profiles", undefined, options),
+	saveProfile: (profile: Profile_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("save_profile", { profile }, options),
+	deleteProfile: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_profile", { id }, options),
+	repoProfile: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<RepoProfile_Serialize>("repo_profile", { sessionId }, options),
+	/**  Uses profile `id` for the repository; `None` goes back to git's config. */
+	setRepoProfile: (sessionId: number, id: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_repo_profile", { sessionId, id }, options),
+	writeIdentity: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("write_identity", { sessionId }, options),
 	openRepo: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<OpenedRepo_Serialize>("open_repo", { path }, options),
 	initRepo: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<OpenedRepo_Serialize>("init_repo", { path }, options),
 	cloneRepo: (opId: number, url: string, dest: string, onProgress: Channel<Progress_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<OpenedRepo_Serialize>("clone_repo", { opId, url, dest, onProgress }, options),
@@ -482,6 +489,22 @@ export type Hunk_Serialize = {
 	lines: DiffLine_Serialize[],
 };
 
+export type Identity = Identity_Serialize | Identity_Deserialize;
+
+export type Identity_Deserialize = {
+	name: string,
+	email: string,
+	/**  Signs every commit. `None` leaves signing to git's own config. */
+	signing?: Signing | null,
+};
+
+export type Identity_Serialize = {
+	name: string,
+	email: string,
+	/**  Signs every commit. `None` leaves signing to git's own config. */
+	signing: Signing | null,
+};
+
 /**  Error shape sent to the frontend for every failed command. */
 export type IpcError = IpcError_Serialize | IpcError_Deserialize;
 
@@ -570,6 +593,20 @@ export type OpenedRepo_Serialize = {
 	name: string,
 	path: string,
 	summary: RepoSummary_Serialize,
+};
+
+export type Profile = Profile_Serialize | Profile_Deserialize;
+
+export type Profile_Deserialize = {
+	id: string,
+	label: string,
+	identity: Identity_Deserialize,
+};
+
+export type Profile_Serialize = {
+	id: string,
+	label: string,
+	identity: Identity_Serialize,
 };
 
 /**  Progress of a long-running command, parsed from git's `--progress` output. */
@@ -698,6 +735,22 @@ export type RepoChanged = {
 	worktree: boolean,
 };
 
+export type RepoProfile = RepoProfile_Serialize | RepoProfile_Deserialize;
+
+export type RepoProfile_Deserialize = {
+	/**  The profile chosen for this repository. */
+	profile?: Profile_Deserialize | null,
+	/**  The `Name <email>` new commits get, from the profile or git's config. */
+	identity?: string | null,
+};
+
+export type RepoProfile_Serialize = {
+	/**  The profile chosen for this repository. */
+	profile: Profile_Serialize | null,
+	/**  The `Name <email>` new commits get, from the profile or git's config. */
+	identity: string | null,
+};
+
 export type RepoSummary = RepoSummary_Serialize | RepoSummary_Deserialize;
 
 export type RepoSummary_Deserialize = {
@@ -736,6 +789,14 @@ export type Signature = {
 	/**  Seconds since the Unix epoch. */
 	time: number,
 };
+
+export type Signing = {
+	/**  A GPG key id, or the path of an SSH key. */
+	key: string,
+	format: SigningFormat,
+};
+
+export type SigningFormat = "gpg" | "ssh";
 
 export type StashAction = "apply" | "pop" | "drop";
 

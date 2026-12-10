@@ -259,12 +259,24 @@ Redo is the same in the other direction.
 
 ## Profiles
 
-A profile contains a name, author name and email, an optional signing key
-and format (gpg/ssh), and linked hosting accounts. It is applied per
-invocation with `-c user.name=… -c user.email=… -c user.signingkey=…`. It is
-never written to global config. A repo can store a default profile in app
-settings, keyed by repo path. Optional "write to repo config" sets the values
-in `.git/config`.
+A profile (`Profile` in the app settings) has a label, author name and email,
+and an optional signing key and format (gpg/ssh). Linked hosting accounts
+come with phase 7.
+
+- **Choosing:** each repository can have one, stored in app settings by
+  repository path. Without one, Git's own config applies.
+- **Applying:** each session's `Git` handle passes `-c user.name=… -c
+  user.email=…` to every command it runs, plus the same `author.*` and
+  `committer.*` settings, which would otherwise win. Nothing is written to
+  any config file.
+- **Signing:** a profile with a key signs every commit (`user.signingkey`,
+  `gpg.format`, `commit.gpgsign`). Without one, signing is left to Git's
+  config. Tags follow Git's config. A passphrase is asked for by the GPG
+  agent; SSH keys with one must be loaded in `ssh-agent`.
+- **Write to repository config:** on request, stores the values in
+  `.git/config` for other tools. This replaces the repository's signing
+  settings, and removes them if the profile has no key. Global config is
+  never written.
 
 ## Hosting integration (GitHub, GitLab)
 

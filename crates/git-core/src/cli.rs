@@ -3,11 +3,12 @@ use std::fmt;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 use serde::Serialize;
 
 use crate::error::{Error, Result};
+use crate::identity::Identity;
 
 pub const MIN_GIT_VERSION: GitVersion = GitVersion(2, 40, 0);
 
@@ -39,6 +40,9 @@ pub struct Git {
     path: PathBuf,
     version: GitVersion,
     helper: Option<Arc<Helper>>,
+    /// Overrides the configured identity. Shared by clones, except that each
+    /// session has its own.
+    identity: Arc<RwLock<Option<Identity>>>,
 }
 
 /// A program that lets the user answer git from the app: credential and
@@ -71,6 +75,7 @@ impl Git {
             path,
             version,
             helper: None,
+            identity: Arc::default(),
         })
     }
 
@@ -78,6 +83,23 @@ impl Git {
     pub fn with_helper(mut self, helper: Helper) -> Self {
         self.helper = Some(Arc::new(helper));
         self
+    }
+
+    /// A handle whose identity is independent of this one's.
+    pub(crate) fn detached(mut self) -> Self {
+        self.identity = Arc::default();
+        self
+    }
+
+    pub(crate) fn identity(&self) -> Option<Identity> {
+        self.identity
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub(crate) fn set_identity(&self, identity: Option<Identity>) {
+        *self.identity.write().unwrap_or_else(|e| e.into_inner()) = identity;
     }
 
     pub fn version(&self) -> GitVersion {
@@ -88,6 +110,20 @@ impl Git {
     pub(crate) fn command(&self, cwd: &Path) -> Command {
         let mut cmd = base_command(&self.path);
         cmd.current_dir(cwd);
+        if let Some(identity) = self.identity() {
+            for setting in identity.overrides() {
+                cmd.arg("-c").arg(setting);
+            }
+            // These would win over the settings.
+            for var in [
+                "GIT_AUTHOR_NAME",
+                "GIT_AUTHOR_EMAIL",
+                "GIT_COMMITTER_NAME",
+                "GIT_COMMITTER_EMAIL",
+            ] {
+                cmd.env_remove(var);
+            }
+        }
         cmd
     }
 

@@ -9,6 +9,7 @@ mod commit;
 mod conflict;
 mod error;
 mod history;
+mod identity;
 mod log;
 mod ops;
 mod patch;
@@ -31,6 +32,7 @@ pub use commit::{
 pub use conflict::{ConflictFile, MergeChunk, Resolution};
 pub use error::{Error, Result};
 pub use history::{GraphEdge, GraphOptions, GraphRow, GraphSummary, RefKind, RefLabel};
+pub use identity::{Identity, Signing, SigningFormat};
 pub use log::{Blame, BlameCommit, BlameLine, FileHistoryEntry};
 pub use ops::{clone_repo, init_repo};
 pub use patch::{DiffLine, DiffSide, Hunk, HunkSelection, LineAction, LineKind, WorkingDiff};

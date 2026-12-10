@@ -166,7 +166,7 @@ function ProfileForm({ initial, isNew, repoName, onSave, onCancel }: FormProps) 
         </select>
       </label>
       {format && (
-        <div className="profile-key">
+        <div className="field-row">
           <label className="field">
             {format === "gpg" ? "GPG key ID" : "SSH key file"}
             <input value={key} onChange={(e) => setKey(e.currentTarget.value)} spellCheck={false} />

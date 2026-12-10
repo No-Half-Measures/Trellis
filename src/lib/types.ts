@@ -48,6 +48,7 @@ export type {
   ResetMode,
   Resolution,
 } from "../bindings";
+export type Worktree = B.Worktree_Serialize;
 export type Profile = B.Profile_Serialize;
 export type RepoProfile = B.RepoProfile_Serialize;
 export type { SigningFormat } from "../bindings";

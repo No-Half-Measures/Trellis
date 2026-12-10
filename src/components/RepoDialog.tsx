@@ -1,6 +1,7 @@
 import { FormEvent, ReactNode, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
 import { commands } from "../bindings";
-import { push, type ActionContext } from "../lib/repoActions";
+import { folderName, push, type ActionContext } from "../lib/repoActions";
 import type { MergeMode, Remote, ResetMode } from "../lib/types";
 
 export type DialogSpec =
@@ -12,6 +13,8 @@ export type DialogSpec =
   | { kind: "rebase"; onto: string; label: string; head: string; interactive: boolean }
   | { kind: "upstream"; name: string; current: string | null; remotes: string[] }
   | { kind: "push"; branch: string; remote?: string }
+  /** Checks out `branch`, or a new branch at `start` (no branch if its name is left empty). */
+  | { kind: "addWorktree"; branch: string | null; start: string; label: string; name: string }
   | { kind: "addRemote" }
   | { kind: "editRemote"; remote: Remote }
   | { kind: "renameRemote"; name: string };
@@ -31,6 +34,8 @@ const initialName = (spec: DialogSpec) => {
       return spec.current ?? spec.remotes.find((r) => r.endsWith(`/${spec.name}`)) ?? "";
     case "push":
       return spec.branch;
+    case "addWorktree":
+      return spec.name;
     default:
       return "";
   }
@@ -49,6 +54,19 @@ export function RepoDialog({ ctx, spec, onClose }: Props) {
     const branch = spec.kind === "push" && ctx.refs?.local.find((b) => b.name === spec.branch);
     return !(branch && branch.upstream);
   });
+  const [parent, setParent] = useState(() =>
+    (ctx.worktrees.find((w) => w.main)?.path ?? "").replace(/[/\\][^/\\]*$/, ""),
+  );
+  /** The new worktree's folder name, once the user has changed the suggested one. */
+  const [folder, setFolder] = useState<string | null>(null);
+  const [openAfter, setOpenAfter] = useState(true);
+  const suggested = [
+    folderName(ctx.worktrees.find((w) => w.main)?.path ?? "worktree"),
+    (name.trim() || (spec.kind === "addWorktree" ? spec.start.slice(0, 7) : "")).replace(
+      /[^\w.-]+/g,
+      "-",
+    ),
+  ].join("-");
   const [message, setMessage] = useState("");
   const [checkout, setCheckout] = useState(true);
   const [reset, setReset] = useState<ResetMode>("mixed");
@@ -120,6 +138,25 @@ export function RepoDialog({ ctx, spec, onClose }: Props) {
           force: false,
         });
         break;
+      case "addWorktree": {
+        const path = `${parent.trim()}/${(folder ?? suggested).trim()}`;
+        ok = await run(
+          "Creating worktree",
+          () =>
+            commands.addWorktree(
+              id,
+              path,
+              spec.branch !== null
+                ? { kind: "branch", name: spec.branch }
+                : n
+                  ? { kind: "newBranch", name: n, start: spec.start }
+                  : { kind: "detached", oid: spec.start },
+            ),
+          { refs: true, success: () => `Created ${path}` },
+        );
+        if (ok !== undefined && openAfter) ctx.openPath(path);
+        break;
+      }
       case "addRemote":
         ok = await run("Adding remote", () => commands.addRemote(id, n, url.trim()), {
           refs: true,
@@ -341,6 +378,59 @@ export function RepoDialog({ ctx, spec, onClose }: Props) {
               onChange={(e) => setSetUpstream(e.currentTarget.checked)}
             />
             Track it as the upstream of {spec.branch}
+          </label>
+        </>
+      );
+      break;
+    case "addWorktree":
+      title = "Create worktree";
+      action = "Create";
+      valid = parent.trim() !== "" && (folder ?? suggested).trim() !== "";
+      body = (
+        <>
+          <p className="muted">
+            A second folder for this repository, with {spec.branch ?? "another branch"} checked out.
+          </p>
+          {spec.branch === null && (
+            <>
+              <p className="muted">At {spec.label}</p>
+              {nameField("New branch (empty for none)")}
+            </>
+          )}
+          <div className="field-row">
+            <label className="field">
+              Create in
+              <input
+                value={parent}
+                onChange={(e) => setParent(e.currentTarget.value)}
+                spellCheck={false}
+              />
+            </label>
+            <button
+              type="button"
+              onClick={async () => {
+                const dir = await open({ directory: true, title: "Create the worktree in" });
+                if (dir) setParent(dir);
+              }}
+            >
+              Browse…
+            </button>
+          </div>
+          <label className="field">
+            Folder name
+            <input
+              value={folder ?? suggested}
+              onChange={(e) => setFolder(e.currentTarget.value)}
+              spellCheck={false}
+            />
+          </label>
+          <label className="toggle">
+            <input
+              type="checkbox"
+              checked={openAfter}
+              onChange={(e) => setOpenAfter(e.currentTarget.checked)}
+            />
+            Open in a new tab
           </label>
         </>
       );

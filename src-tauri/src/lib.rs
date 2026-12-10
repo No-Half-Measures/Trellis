@@ -14,6 +14,7 @@ use git_core::{
     GraphSummary, HunkSelection, LineAction, MergeMode, OpControl, OpOutcome, OpState, Progress,
     PullMode, PushOptions, RefList, Remote, RepoSummary, RepoWatcher, ResetMode, Resolution,
     Session, StashAction, StashOptions, StatusFile, UndoState, WorkingDiff, WorkingStatus,
+    Worktree, WorktreeTarget,
 };
 use helper::{AskpassPrompt, EditRequest, HelperClosed, HelperEvent, HelperServer};
 use serde::Serialize;
@@ -96,6 +97,23 @@ impl AppState {
             let profile = self.settings.repo_profile(repo.session.dir());
             repo.session.set_identity(profile.map(|p| p.identity));
         }
+    }
+
+    /// Refuses to delete `folder` while a tab has it or a folder in it open:
+    /// the tab's watcher and terminal would make Windows delete only part.
+    fn ensure_not_open(&self, folder: &Path) -> Result<(), IpcError> {
+        let key = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_owned());
+        let folder = key(folder);
+        let sessions = self.sessions.lock().expect("sessions lock");
+        if sessions
+            .values()
+            .any(|r| key(r.session.dir()).starts_with(&folder))
+        {
+            return Err(
+                git_core::Error::Refused("Close its tab first, then remove it.".into()).into(),
+            );
+        }
+        Ok(())
     }
 
     fn open(&self, app: &AppHandle, path: &Path) -> Result<OpenedRepo, IpcError> {
@@ -473,6 +491,31 @@ session_command!(rename_remote(old: String, new_name: String) -> (), |s| s
     .rename_remote(&old, &new_name));
 session_command!(set_remote_url(name: String, url: String) -> (), |s| s
     .set_remote_url(&name, &url));
+session_command!(worktrees() -> Vec<Worktree>, |s| s.worktrees());
+session_command!(
+    add_worktree(path: PathBuf, target: WorktreeTarget) -> (),
+    |s| s.add_worktree(&path, &target)
+);
+session_command!(lock_worktree(path: PathBuf, locked: bool) -> (), |s| s
+    .lock_worktree(&path, locked));
+session_command!(prune_worktrees() -> (), |s| s.prune_worktrees());
+
+#[tauri::command]
+#[specta::specta]
+async fn remove_worktree(
+    app: tauri::AppHandle,
+    session_id: u32,
+    path: PathBuf,
+    force: bool,
+) -> Result<(), IpcError> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        state.ensure_not_open(&path)?;
+        Ok(state.session(session_id)?.remove_worktree(&path, force)?)
+    })
+    .await
+}
+
 session_command!(op_control(action: OpControl) -> OpOutcome, |s| s
     .op_control(action));
 session_command!(conflict_file(path: String) -> ConflictFile, |s| s
@@ -667,6 +710,11 @@ fn specta_builder() -> Builder<tauri::Wry> {
             remove_remote,
             rename_remote,
             set_remote_url,
+            worktrees,
+            add_worktree,
+            remove_worktree,
+            lock_worktree,
+            prune_worktrees,
             fetch,
             pull,
             push,

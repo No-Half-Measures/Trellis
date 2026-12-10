@@ -25,6 +25,7 @@ import {
   refPaletteItems,
   remoteMenu,
   remoteName,
+  worktreeMenu,
   type ActionContext,
 } from "../lib/repoActions";
 import { useShortcuts, type CommandMap, type PaletteItem } from "../lib/shortcuts";
@@ -51,6 +52,7 @@ import type {
   StatusFile,
   UndoState,
   WorkingStatus,
+  Worktree,
 } from "../lib/types";
 import { useAsync } from "../lib/useAsync";
 import { CommitPanel } from "./CommitPanel";
@@ -107,9 +109,11 @@ interface Props {
   ref: Ref<RepoHandle>;
   repo: OpenedRepo;
   active: boolean;
+  /** Opens another repository folder in its own tab. */
+  onOpen: (path: string) => void;
 }
 
-export function RepoView({ ref, repo, active }: Props) {
+export function RepoView({ ref, repo, active, onOpen }: Props) {
   const id = repo.sessionId;
   const [options, setOptions] = useState(DEFAULT_OPTIONS);
   const [reload, setReload] = useState(0);
@@ -141,6 +145,11 @@ export function RepoView({ ref, repo, active }: Props) {
   const graph = useAsync<GraphSummary>(graphKey, () => commands.loadGraph(id, options));
   const refs = useAsync<RefList>(`${id}:${reload}`, () => commands.refs(id), String(id));
   const remotes = useAsync<Remote[]>(`${id}:${reload}`, () => commands.remotes(id), String(id));
+  const worktrees = useAsync<Worktree[]>(
+    `${id}:${reload}`,
+    () => commands.worktrees(id),
+    String(id),
+  );
   const status = useAsync<WorkingStatus>(
     `${id}:${workTick}`,
     () => commands.status(id),
@@ -294,6 +303,8 @@ export function RepoView({ ref, repo, active }: Props) {
     run,
     runNetwork,
     remotes: remotes.data ?? [],
+    worktrees: worktrees.data ?? [],
+    openPath: onOpen,
     openDialog: setDialog,
     onOutcome,
   };
@@ -536,6 +547,19 @@ export function RepoView({ ref, repo, active }: Props) {
         refs.data?.headOid &&
         headLabel &&
         setDialog({ kind: "createTag", target: refs.data.headOid, label: headLabel }),
+    ),
+    "branch.worktree": write(
+      headLabel,
+      () =>
+        refs.data?.headOid &&
+        headLabel &&
+        setDialog({
+          kind: "addWorktree",
+          branch: null,
+          start: refs.data.headOid,
+          label: headLabel,
+          name: "",
+        }),
     ),
     "branch.rename": write(
       headBranch,
@@ -855,6 +879,10 @@ export function RepoView({ ref, repo, active }: Props) {
           }
           onRemoteMenu={(remote, x, y) => setMenu({ x, y, items: remoteMenu(actions, remote) })}
           onAddRemote={() => setDialog({ kind: "addRemote" })}
+          worktrees={worktrees.data ?? []}
+          onWorktreeMenu={(w, x, y) => setMenu({ x, y, items: worktreeMenu(actions, w) })}
+          onOpenWorktree={(w) => onOpen(w.path)}
+          onAddWorktree={repoCommands["branch.worktree"].run}
           onDrop={onDrop}
           onCheckout={(section, ref) =>
             void checkout(

@@ -1851,3 +1851,85 @@ mod identity {
         assert!(!config.contains("signingkey") && !config.contains("commit.gpgsign"));
     }
 }
+
+mod worktrees {
+    use super::*;
+    use git_core::{CommitOptions, Error, WorktreeTarget};
+
+    #[test]
+    fn add_use_lock_and_remove() {
+        let f = Fixture::new();
+        f.commit("a.txt", "1", "c1");
+        f.run(&["branch", "feature"]);
+        let s = f.session();
+        let parent = tempfile::tempdir().unwrap();
+        let feature = parent.path().join("my feature");
+        let target = WorktreeTarget::Branch {
+            name: "feature".into(),
+        };
+        s.add_worktree(&feature, &target).unwrap();
+        s.add_worktree(
+            &parent.path().join("new"),
+            &WorktreeTarget::NewBranch {
+                name: "new".into(),
+                start: "refs/heads/feature".into(),
+            },
+        )
+        .unwrap();
+        let head = f.run(&["rev-parse", "HEAD"]);
+        s.add_worktree(
+            &parent.path().join("detached"),
+            &WorktreeTarget::Detached { oid: head },
+        )
+        .unwrap();
+        let relative = s.add_worktree(Path::new("x"), &target);
+        assert!(matches!(relative, Err(Error::Refused(_))));
+
+        let list = s.worktrees().unwrap();
+        let branches: Vec<_> = list.iter().map(|w| w.branch.as_deref()).collect();
+        assert_eq!(list.len(), 4);
+        assert!(list[0].main && list[0].current && !list[1].current);
+        for b in [Some("main"), Some("feature"), Some("new"), None] {
+            assert!(branches.contains(&b), "{b:?} in {branches:?}");
+        }
+
+        // A linked worktree is a full session with its own undo log.
+        let (linked, summary) = Session::open(f.git.clone(), &feature).unwrap();
+        assert_eq!(summary.head.branch.as_deref(), Some("feature"));
+        std::fs::write(feature.join("b.txt"), "b").unwrap();
+        linked.stage(&[]).unwrap();
+        linked
+            .commit("in worktree", &CommitOptions::default())
+            .unwrap();
+        assert_eq!(
+            f.run(&["log", "-1", "--format=%s", "feature"]),
+            "in worktree"
+        );
+        assert!(linked.undo_state().undo.is_some());
+        assert!(s.undo_state().undo.is_none());
+        linked.undo().unwrap();
+        assert_eq!(f.run(&["log", "-1", "--format=%s", "feature"]), "c1");
+        assert!(
+            linked
+                .worktrees()
+                .unwrap()
+                .iter()
+                .any(|w| w.current && !w.main)
+        );
+        drop(linked);
+
+        // b.txt is still staged there.
+        assert!(s.remove_worktree(&feature, false).is_err());
+        s.lock_worktree(&feature, true).unwrap();
+        assert!(s.remove_worktree(&feature, true).is_err());
+        assert!(s.worktrees().unwrap().iter().any(|w| w.locked.is_some()));
+        s.lock_worktree(&feature, false).unwrap();
+        s.remove_worktree(&feature, true).unwrap();
+        assert!(!feature.exists());
+
+        std::fs::remove_dir_all(parent.path().join("new")).unwrap();
+        assert!(s.worktrees().unwrap().iter().any(|w| w.missing));
+        s.prune_worktrees().unwrap();
+        assert_eq!(s.worktrees().unwrap().len(), 2);
+    }
+}

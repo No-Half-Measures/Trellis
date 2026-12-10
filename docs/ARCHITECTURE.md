@@ -315,7 +315,10 @@ and `TerminalPanel` renders it with `xterm.js` in a dock below the graph.
   Supports init/update/sync, opening a submodule in a new tab, and a
   "submodule moved" diff row.
 - **Worktrees:** `git worktree list --porcelain`. Supports add, remove,
-  lock, prune, open in a tab, and a worktree badge on its branch.
+  lock, prune, open in a tab, and a worktree badge on its branch. Checking out
+  a branch that another worktree has opens that worktree instead. Adding and
+  removing are not in the undo log. Removing is refused while a tab has the
+  folder open, because Windows would then delete only part of it.
 - **LFS:** detected via `.gitattributes` filter=lfs and `git lfs env`.
   Supports track/untrack patterns, lock/unlock (`git lfs locks --json`),
   pointer-aware diffs, and an LFS indicator in the status bar.

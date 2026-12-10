@@ -18,6 +18,7 @@ use crate::status::{self, StatusFile, WorkingStatus};
 use crate::undo::{self, Move, Scope, State, UndoState};
 use crate::watcher::{RepoChange, RepoWatcher};
 use crate::worktree::{self, CommitOptions, CommitResult, StashAction, StashOptions};
+use crate::worktrees::{self, Worktree, WorktreeTarget};
 
 /// Maximum search hits returned at once.
 const SEARCH_LIMIT: usize = 5000;
@@ -491,6 +492,28 @@ impl Session {
 
     pub fn set_remote_url(&self, name: &str, url: &str) -> Result<()> {
         self.write(|| remote::set_remote_url(&self.git, &self.dir, name, url))
+    }
+
+    pub fn worktrees(&self) -> Result<Vec<Worktree>> {
+        worktrees::list(&self.git, &self.dir)
+    }
+
+    /// Creates a worktree in the new folder `path`. Not recorded for undo,
+    /// which must not delete a branch that is checked out.
+    pub fn add_worktree(&self, path: &Path, target: &WorktreeTarget) -> Result<()> {
+        self.write(|| worktrees::add(&self.git, &self.dir, path, target))
+    }
+
+    pub fn remove_worktree(&self, path: &Path, force: bool) -> Result<()> {
+        self.write(|| worktrees::remove(&self.git, &self.dir, path, force))
+    }
+
+    pub fn lock_worktree(&self, path: &Path, locked: bool) -> Result<()> {
+        self.write(|| worktrees::set_locked(&self.git, &self.dir, path, locked))
+    }
+
+    pub fn prune_worktrees(&self) -> Result<()> {
+        self.write(|| worktrees::prune(&self.git, &self.dir))
     }
 
     // Fetch and push only touch remote-tracking refs and the remote, so they

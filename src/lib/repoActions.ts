@@ -16,6 +16,7 @@ import type {
   Remote,
   Run,
   RunNetwork,
+  Worktree,
 } from "./types";
 
 export type RefSection = "local" | "remote" | "tag";
@@ -27,6 +28,9 @@ export interface ActionContext {
   run: Run;
   runNetwork: RunNetwork;
   remotes: Remote[];
+  worktrees: Worktree[];
+  /** Opens a repository folder in its own tab. */
+  openPath: (path: string) => void;
   openDialog: (spec: DialogSpec) => void;
   onOutcome: (what: string, outcome: OpOutcome) => void;
 }
@@ -134,6 +138,86 @@ async function pushRef(ctx: ActionContext, remote: string, fullName: string, rem
   );
 }
 
+/** `name` of `C:/src/name`. */
+export const folderName = (path: string) =>
+  path
+    .replace(/[/\\]+$/, "")
+    .split(/[/\\]/)
+    .pop() ?? path;
+
+/** The other worktree that has local branch `name` checked out; git allows only one. */
+const worktreeOf = (ctx: ActionContext, name: string) =>
+  ctx.worktrees.find((w) => !w.current && w.branch === name);
+
+async function removeWorktree(ctx: ActionContext, worktree: Worktree) {
+  const ok = await confirm(
+    `Delete the folder ${worktree.path}, including ignored files such as build output? ` +
+      (worktree.branch ? `The branch ${worktree.branch} is kept. ` : "") +
+      "This cannot be undone.",
+    { title: "Remove worktree", kind: "warning", okLabel: "Remove" },
+  );
+  if (!ok) return;
+  await ctx.run(
+    "Removing worktree",
+    async () => {
+      try {
+        await commands.removeWorktree(ctx.sessionId, worktree.path, false);
+      } catch (err) {
+        if (!errorMessage(err).includes("use --force")) throw err;
+        const force = await confirm(
+          `${worktree.path} has uncommitted changes or untracked files. Delete them too?`,
+          { title: "Remove worktree", kind: "warning", okLabel: "Delete anyway" },
+        );
+        if (!force) return false;
+        await commands.removeWorktree(ctx.sessionId, worktree.path, true);
+      }
+      return true;
+    },
+    { refs: true, success: (done) => (done ? `Removed ${folderName(worktree.path)}` : "") },
+  );
+}
+
+/** Menu for a worktree in the sidebar. */
+export function worktreeMenu(ctx: ActionContext, worktree: Worktree): MenuItem[] {
+  const { path, locked, missing } = worktree;
+  const linked = !worktree.main && !worktree.bare;
+  return [
+    ...(worktree.current || worktree.bare
+      ? []
+      : [{ label: "Open in a tab", disabled: missing, onSelect: () => ctx.openPath(path) }]),
+    { label: "Copy path", onSelect: () => void navigator.clipboard?.writeText(path) },
+    ...(linked
+      ? ([
+          "separator",
+          {
+            label: locked === null ? "Lock" : "Unlock",
+            onSelect: () =>
+              void ctx.run(
+                locked === null ? "Locking" : "Unlocking",
+                () => commands.lockWorktree(ctx.sessionId, path, locked === null),
+                { refs: true },
+              ),
+          },
+          missing
+            ? {
+                label: "Forget worktrees with missing folders",
+                disabled: locked !== null,
+                onSelect: () =>
+                  void ctx.run("Pruning", () => commands.pruneWorktrees(ctx.sessionId), {
+                    refs: true,
+                  }),
+              }
+            : {
+                label: "Remove…",
+                danger: true,
+                disabled: worktree.current || locked !== null,
+                onSelect: () => void removeWorktree(ctx, worktree),
+              },
+        ] as MenuItem[])
+      : []),
+  ];
+}
+
 /** Menu for a remote in the sidebar. */
 export function remoteMenu(ctx: ActionContext, remote: Remote): MenuItem[] {
   return [
@@ -166,6 +250,11 @@ export function remoteMenu(ctx: ActionContext, remote: Remote): MenuItem[] {
 }
 
 export function checkout(ctx: ActionContext, target: CheckoutTarget, label: string) {
+  const elsewhere = target.kind === "local" ? worktreeOf(ctx, target.name) : undefined;
+  if (elsewhere && !elsewhere.missing) {
+    ctx.openPath(elsewhere.path);
+    return Promise.resolve(undefined);
+  }
   return ctx.run("Checking out", () => commands.checkout(ctx.sessionId, target), {
     refs: true,
     success: () => `Checked out ${label}`,
@@ -276,6 +365,12 @@ export function commitMenu(ctx: ActionContext, row: GraphRow): MenuItem[] {
       label: "Create tag here…",
       onSelect: () => ctx.openDialog({ kind: "createTag", target: row.oid, label }),
     },
+    {
+      command: "commit.worktree",
+      label: "Create worktree here…",
+      onSelect: () =>
+        ctx.openDialog({ kind: "addWorktree", branch: null, start: row.oid, label, name: "" }),
+    },
     "separator",
     ...branches
       .filter((r) => r.kind === "remote" || r.name !== head)
@@ -324,12 +419,29 @@ export function refMenu(ctx: ActionContext, section: RefSection, ref: BranchRef)
 
   if (section === "local") {
     const isHead = ref.name === head;
+    const worktree = worktreeOf(ctx, ref.name);
     const items: (MenuItem | null)[] = [
       isHead
         ? null
         : {
-            label: `Check out ${ref.name}`,
+            label: worktree
+              ? `Open its worktree (${folderName(worktree.path)})`
+              : `Check out ${ref.name}`,
+            disabled: worktree?.missing,
             onSelect: () => void checkout(ctx, { kind: "local", name: ref.name }, ref.name),
+          },
+      isHead || worktree
+        ? null
+        : {
+            label: "Check out in a new worktree…",
+            onSelect: () =>
+              ctx.openDialog({
+                kind: "addWorktree",
+                branch: ref.name,
+                start: ref.fullName,
+                label: ref.name,
+                name: ref.name,
+              }),
           },
       isHead ? null : mergeItem(ctx, ref.fullName, ref.name),
       ...(isHead ? [] : rebaseItems(ctx, ref.fullName, ref.name)),
@@ -378,6 +490,17 @@ export function refMenu(ctx: ActionContext, section: RefSection, ref: BranchRef)
       {
         label: `Check out ${name}`,
         onSelect: () => void checkout(ctx, { kind: "remote", name }, name),
+      },
+      {
+        label: "Check out in a new worktree…",
+        onSelect: () =>
+          ctx.openDialog({
+            kind: "addWorktree",
+            branch: null,
+            start: ref.fullName,
+            label: name,
+            name: split?.[1] ?? "",
+          }),
       },
       ...(merge ? [merge] : []),
       ...rebaseItems(ctx, ref.fullName, name),
@@ -433,6 +556,9 @@ export function refPaletteItems(ctx: ActionContext): PaletteItem[] {
     ),
     ...refs.tags.flatMap((r) => paletteItems(`Tag ${r.name}`, refMenu(ctx, "tag", r))),
     ...ctx.remotes.flatMap((r) => paletteItems(`Remote ${r.name}`, remoteMenu(ctx, r))),
+    ...ctx.worktrees.flatMap((w) =>
+      paletteItems(`Worktree ${folderName(w.path)}`, worktreeMenu(ctx, w)),
+    ),
   ];
 }
 

@@ -22,6 +22,7 @@ mod status;
 mod undo;
 mod watcher;
 mod worktree;
+mod worktrees;
 
 pub use branch::CheckoutTarget;
 pub use cli::{Cancel, Git, GitVersion, Helper, MIN_GIT_VERSION, Progress};
@@ -45,3 +46,4 @@ pub use status::{FileStatus, StatusFile, WorkingStatus};
 pub use undo::{UndoEntry, UndoState};
 pub use watcher::{RepoChange, RepoWatcher};
 pub use worktree::{CommitOptions, CommitResult, StashAction, StashOptions};
+pub use worktrees::{Worktree, WorktreeTarget};

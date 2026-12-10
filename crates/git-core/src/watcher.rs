@@ -184,6 +184,16 @@ fn classify_git_path(rel: &Path) -> RepoChange {
                 worktree: true,
             }
         }
+        // Other worktrees being added, removed, locked or switched.
+        "worktrees" => {
+            let mut rest = name.split('/').skip(2);
+            let file = rest.next();
+            RepoChange {
+                refs: rest.next().is_none()
+                    && matches!(file, None | Some("HEAD" | "gitdir" | "locked")),
+                worktree: false,
+            }
+        }
         _ => RepoChange::default(),
     }
 }
@@ -201,6 +211,10 @@ mod tests {
         assert!(!c("index.lock").any());
         assert!(!c("objects/ab/cdef").any());
         assert!(!c("logs/HEAD").any());
+        assert!(c("worktrees/x").refs);
+        assert!(c("worktrees/x/HEAD").refs);
+        assert!(!c("worktrees/x/index").any());
+        assert!(!c("worktrees/x/logs/HEAD").any());
         let rebase = c("rebase-merge/done");
         assert!(rebase.refs && rebase.worktree);
     }

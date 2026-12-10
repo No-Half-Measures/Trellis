@@ -82,6 +82,11 @@ export const commands = {
 	removeRemote: (sessionId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_remote", { sessionId, name }, options),
 	renameRemote: (sessionId: number, old: string, newName: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("rename_remote", { sessionId, old, newName }, options),
 	setRemoteUrl: (sessionId: number, name: string, url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_remote_url", { sessionId, name, url }, options),
+	worktrees: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<Worktree_Serialize[]>("worktrees", { sessionId }, options),
+	addWorktree: (sessionId: number, path: string, target: WorktreeTarget, options?: InvokeOptions) => __TAURI_INVOKE<null>("add_worktree", { sessionId, path, target }, options),
+	removeWorktree: (sessionId: number, path: string, force: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_worktree", { sessionId, path, force }, options),
+	lockWorktree: (sessionId: number, path: string, locked: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("lock_worktree", { sessionId, path, locked }, options),
+	pruneWorktrees: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("prune_worktrees", { sessionId }, options),
 	fetch: (sessionId: number, opId: number, remote: string | null, background: boolean, onProgress: Channel<Progress_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<string>("fetch", { sessionId, opId, remote, background, onProgress }, options),
 	pull: (sessionId: number, opId: number, mode: PullMode, onProgress: Channel<Progress_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<OpOutcome>("pull", { sessionId, opId, mode, onProgress }, options),
 	push: (sessionId: number, opId: number, options: PushOptions_Deserialize, onProgress: Channel<Progress_Deserialize>, _options?: InvokeOptions) => __TAURI_INVOKE<string>("push", { sessionId, opId, options, onProgress }, _options),
@@ -941,6 +946,52 @@ export type WorkingStatus_Serialize = {
 	unstaged: StatusFile_Serialize[],
 	/**  Paths with unresolved merge conflicts. */
 	conflicted: StatusFile_Serialize[],
+};
+
+export type Worktree = Worktree_Serialize | Worktree_Deserialize;
+
+/**  What a new worktree checks out. */
+export type WorktreeTarget = 
+/**  An existing local branch. */
+{ kind: "branch"; name: string } | 
+/**
+ *  A new branch `name` at `start`; it tracks `start` if that is a
+ *  remote-tracking branch.
+ */
+{ kind: "newBranch"; name: string; start: string } | 
+/**  A commit, without a branch. */
+{ kind: "detached"; oid: string };
+
+export type Worktree_Deserialize = {
+	path: string,
+	/**  Short branch name; `None` when detached or bare. */
+	branch?: string | null,
+	head?: string | null,
+	bare: boolean,
+	/**  The repository's original folder, which cannot be removed. */
+	main: boolean,
+	/**  The folder this session has open. */
+	current: boolean,
+	/**  Why it is locked (possibly empty); `None` when not locked. */
+	locked?: string | null,
+	/**  Its folder is gone, so `prune` would forget it. */
+	missing: boolean,
+};
+
+export type Worktree_Serialize = {
+	path: string,
+	/**  Short branch name; `None` when detached or bare. */
+	branch: string | null,
+	head: string | null,
+	bare: boolean,
+	/**  The repository's original folder, which cannot be removed. */
+	main: boolean,
+	/**  The folder this session has open. */
+	current: boolean,
+	/**  Why it is locked (possibly empty); `None` when not locked. */
+	locked: string | null,
+	/**  Its folder is gone, so `prune` would forget it. */
+	missing: boolean,
 };
 
 /* Tauri Specta runtime */

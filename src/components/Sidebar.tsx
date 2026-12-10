@@ -1,7 +1,15 @@
 import { useState } from "react";
 import { dropHandlers, startDrag, type DragItem, type DropTarget } from "../lib/dnd";
-import { remoteName, splitRemoteRef, type RefSection } from "../lib/repoActions";
-import type { BranchRef, GraphOptions, RefList, Remote, StashAction, StashRef } from "../lib/types";
+import { folderName, remoteName, splitRemoteRef, type RefSection } from "../lib/repoActions";
+import type {
+  BranchRef,
+  GraphOptions,
+  RefList,
+  Remote,
+  StashAction,
+  StashRef,
+  Worktree,
+} from "../lib/types";
 
 interface Props {
   refs: RefList;
@@ -17,6 +25,10 @@ interface Props {
   onCheckout: (section: RefSection, ref: BranchRef) => void;
   onRemoteMenu: (remote: Remote, x: number, y: number) => void;
   onAddRemote: () => void;
+  worktrees: Worktree[];
+  onWorktreeMenu: (worktree: Worktree, x: number, y: number) => void;
+  onOpenWorktree: (worktree: Worktree) => void;
+  onAddWorktree: () => void;
   /** A branch or commit was dropped on a local branch or a remote. */
   onDrop: (item: DragItem, target: DropTarget, x: number, y: number) => void;
   busy: boolean;
@@ -95,6 +107,8 @@ export function Sidebar(props: Props) {
       const hidden = options.hiddenRefs.includes(r.fullName);
       const solo = options.soloRefs.includes(r.fullName);
       const head = section === "local" && r.name === refs.headBranch;
+      const elsewhere =
+        section === "local" && props.worktrees.find((w) => !w.current && w.branch === r.name);
       const drag =
         section === "tag"
           ? {}
@@ -136,6 +150,11 @@ Tracking ${r.upstream.name}${r.upstream.gone ? " (gone)" : ""}`
             {head && <span className="head-mark">✓ </span>}
             {node.name}
           </span>
+          {elsewhere && (
+            <span className="tracking muted" title={`Checked out in ${elsewhere.path}`}>
+              ⧉
+            </span>
+          )}
           {r.upstream && <Tracking upstream={r.upstream} />}
           <span className="tree-actions">
             <button
@@ -276,6 +295,55 @@ Tracking ${r.upstream.name}${r.upstream.gone ? " (gone)" : ""}`
               </span>
             </div>
           )),
+        )}
+        {section(
+          "worktrees",
+          "Worktrees",
+          props.worktrees.length,
+          props.worktrees
+            .filter((w) => `${folderName(w.path)} ${w.branch ?? ""}`.toLowerCase().includes(f))
+            .map((w) => (
+              <div
+                key={w.path}
+                className={`tree-item${w.current ? " head" : ""}`}
+                style={{ paddingLeft: 20 }}
+                onClick={() => w.head && onJump(w.head)}
+                onDoubleClick={() => !w.current && !w.missing && props.onOpenWorktree(w)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  props.onWorktreeMenu(w, e.clientX, e.clientY);
+                }}
+                title={[
+                  w.path,
+                  w.missing && "Its folder is missing",
+                  w.locked !== null && `Locked${w.locked && `: ${w.locked}`}`,
+                ]
+                  .filter(Boolean)
+                  .join("\n")}
+              >
+                <span className="tree-name">
+                  {w.current && <span className="head-mark">✓ </span>}
+                  {folderName(w.path)}
+                </span>
+                <span className="tracking muted">
+                  {w.missing
+                    ? "missing"
+                    : w.bare
+                      ? "bare"
+                      : (w.branch ?? w.head?.slice(0, 7) ?? "")}
+                  {w.locked !== null && " 🔒"}
+                </span>
+              </div>
+            )),
+          <button
+            className="side-add"
+            title="Create worktree"
+            aria-label="Create worktree"
+            disabled={busy || !refs.headOid}
+            onClick={props.onAddWorktree}
+          >
+            +
+          </button>,
         )}
       </div>
     </aside>

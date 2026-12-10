@@ -35,11 +35,13 @@ export const COMMANDS = {
   "changes.pop": command("Changes", "Pop newest stash"),
   "branch.create": command("Branch", "Create branch at HEAD…", "Ctrl+B"),
   "branch.tag": command("Branch", "Create tag at HEAD…"),
+  "branch.worktree": command("Branch", "Create worktree at HEAD…"),
   "branch.rename": command("Branch", "Rename current branch…"),
   "branch.upstream": command("Branch", "Set upstream of current branch…"),
   "commit.checkout": command("Selected commit", "Check out (detached)"),
   "commit.branch": command("Selected commit", "Create branch here…"),
   "commit.tag": command("Selected commit", "Create tag here…"),
+  "commit.worktree": command("Selected commit", "Create worktree here…"),
   "commit.rebase": command("Selected commit", "Rebase current branch onto it…"),
   "commit.rebaseInteractive": command(
     "Selected commit",

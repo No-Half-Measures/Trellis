@@ -7,7 +7,7 @@ import { RepoView, type RepoHandle } from "./components/RepoView";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { pickFolder, Welcome } from "./components/Welcome";
 import type { OpenedRepo } from "./lib/types";
-import { errorMessage } from "./lib/format";
+import { errorMessage, samePath } from "./lib/format";
 import {
   COMMAND_IDS,
   commandFor,
@@ -38,7 +38,7 @@ export default function App() {
   const onOpened = (repo: OpenedRepo) => {
     setOpenError(null);
     // Opening a repo that already has a tab switches to it instead.
-    const existing = tabs.find((t) => t.path === repo.path);
+    const existing = tabs.find((t) => samePath(t.path, repo.path));
     if (existing) {
       commands.closeRepo(repo.sessionId);
       setActive(existing.sessionId);
@@ -123,7 +123,7 @@ export default function App() {
           run: () => setActive(t.sessionId),
         })),
       ...recent
-        .filter((r) => !tabs.some((t) => t.path === r.path))
+        .filter((r) => !tabs.some((t) => samePath(t.path, r.path)))
         .map((r) => ({ group: r.path, label: `Open ${r.name}`, run: () => void openPath(r.path) })),
       ...(repoView.current?.more() ?? []),
     ]);
@@ -188,6 +188,7 @@ export default function App() {
             ref={t.sessionId === active ? repoView : null}
             repo={t}
             active={t.sessionId === active}
+            onOpen={(path) => void openPath(path)}
           />
         ))}
         {!current && (

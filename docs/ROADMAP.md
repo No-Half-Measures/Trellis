@@ -77,7 +77,7 @@ are rough. Each phase ends with a usable build and a tagged pre-release.
 ## Phase 6 — Submodules, worktrees, LFS (2–3 weeks)
 
 - Submodule panel and actions, open in tab
-- Worktree panel and actions
+- [x] Worktree panel and actions
 - LFS detection, track/untrack, locks, pointer-aware diff
 
 ## Phase 7 — GitHub & GitLab (3–4 weeks)

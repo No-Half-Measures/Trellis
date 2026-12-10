@@ -63,6 +63,16 @@ export function formatSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/** Whether two Windows paths name the same folder, ignoring case and slash direction. */
+export function samePath(a: string, b: string) {
+  const key = (p: string) =>
+    p
+      .replace(/[\\/]+/g, "/")
+      .replace(/[/]$/, "")
+      .toLowerCase();
+  return key(a) === key(b);
+}
+
 /** Splits `a/b/c.txt` into `["a/b/", "c.txt"]`. */
 export function splitPath(path: string): [string, string] {
   const i = path.lastIndexOf("/");

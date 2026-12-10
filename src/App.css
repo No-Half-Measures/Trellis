@@ -1631,13 +1631,13 @@ p.small {
   overflow-wrap: anywhere;
 }
 
-.profile-key {
+.field-row {
   display: flex;
   gap: 8px;
   align-items: end;
 }
 
-.profile-key .field {
+.field-row .field {
   flex: 1;
 }
 

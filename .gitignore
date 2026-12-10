@@ -23,3 +23,8 @@ dist-ssr
 *.sln
 *.sw?
 /target/
+
+# Secrets
+.env
+.env.*
+!.env.example

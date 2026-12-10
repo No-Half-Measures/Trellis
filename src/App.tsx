@@ -6,8 +6,9 @@ import { CommandPalette } from "./components/CommandPalette";
 import { EditorDialog } from "./components/EditorDialog";
 import { RepoView, type RepoHandle } from "./components/RepoView";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
+import { SettingsDialog } from "./components/SettingsDialog";
 import { pickFolder, Welcome } from "./components/Welcome";
-import type { OpenedRepo } from "./lib/types";
+import type { OpenedRepo, Preferences } from "./lib/types";
 import { errorMessage, samePath } from "./lib/format";
 import {
   COMMAND_IDS,
@@ -33,6 +34,9 @@ export default function App() {
   const startupDone = useRef(false);
   const [palette, setPalette] = useState<PaletteItem[] | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  /** `null` until loaded. */
+  const [preferences, setPreferences] = useState<Preferences | null>(null);
   const [accountsOpen, setAccountsOpen] = useState(false);
   /** Bumped when hosting accounts change. */
   const [accountsTick, setAccountsTick] = useState(0);
@@ -56,6 +60,7 @@ export default function App() {
     // Guard against StrictMode's double effect run opening tabs twice.
     if (startupDone.current) return;
     startupDone.current = true;
+    void commands.preferences().then(setPreferences);
     commands.startupPaths().then(async (paths) => {
       for (const path of paths) {
         try {
@@ -96,6 +101,7 @@ export default function App() {
   const allCommands = (): CommandMap => ({
     "app.palette": { run: () => void openPalette() },
     "app.shortcuts": { run: () => setShortcutsOpen(true) },
+    "app.settings": { disabled: !preferences, run: () => setSettingsOpen(true) },
     "app.accounts": { run: () => setAccountsOpen(true) },
     "app.open": {
       run: async () => {
@@ -195,6 +201,7 @@ export default function App() {
             active={t.sessionId === active}
             onOpen={(path) => void openPath(path)}
             accountsTick={accountsTick}
+            autoFetchMinutes={preferences?.autoFetchMinutes ?? 0}
             onAccounts={() => setAccountsOpen(true)}
           />
         ))}
@@ -216,6 +223,14 @@ export default function App() {
           >
             Commands
           </button>
+          <button
+            className="link"
+            title={shortcuts.hint("Settings", "app.settings")}
+            disabled={!preferences}
+            onClick={() => setSettingsOpen(true)}
+          >
+            Settings
+          </button>
           {git.error ? (
             <span className="error-text">{git.error}</span>
           ) : git.data ? (
@@ -226,6 +241,21 @@ export default function App() {
         </span>
       </footer>
       {palette && <CommandPalette items={palette} onClose={() => setPalette(null)} />}
+      {settingsOpen && preferences && (
+        <SettingsDialog
+          preferences={preferences}
+          onChange={setPreferences}
+          onShortcuts={() => {
+            setSettingsOpen(false);
+            setShortcutsOpen(true);
+          }}
+          onAccounts={() => {
+            setSettingsOpen(false);
+            setAccountsOpen(true);
+          }}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
       {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
       {accountsOpen && (
         <AccountsDialog

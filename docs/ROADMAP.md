@@ -89,8 +89,8 @@ are rough. Each phase ends with a usable build and a tagged pre-release.
 
 ## Phase 8 — v1.0 release (2 weeks)
 
-- Settings UI, themes, accessibility pass (keyboard nav, contrast, screen
-  reader labels)
+- [x] Settings UI, themes
+- Accessibility pass (keyboard nav, contrast, screen reader labels)
 - NSIS installer, code signing, `tauri-plugin-updater` with signed releases
 - User docs site, screenshots, changelog
 

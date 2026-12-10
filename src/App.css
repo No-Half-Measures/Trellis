@@ -300,17 +300,23 @@ pre.error {
 
 .repo {
   display: grid;
-  grid-template: "toolbar toolbar toolbar" auto "sidebar center details" 1fr / 230px 1fr 340px;
+  grid-template: "toolbar toolbar toolbar" auto "sidebar center details" 1fr / clamp(
+      180px,
+      17vw,
+      230px
+    ) minmax(0, 1fr) clamp(260px, 25vw, 340px);
   height: 100%;
 }
 
 .toolbar {
   grid-area: toolbar;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 14px;
+  gap: 6px 14px;
   padding: 6px 10px;
   border-bottom: 1px solid var(--border);
+  white-space: nowrap;
 }
 
 .toolbar-group {
@@ -331,7 +337,8 @@ pre.error {
   align-items: center;
   gap: 6px;
   margin-left: auto;
-  flex: 0 1 520px;
+  flex: 1 1 200px;
+  max-width: 520px;
 }
 
 .search input {
@@ -541,6 +548,10 @@ pre.error {
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
+}
+
+.graph-header > span:not(.graph-col-head) {
+  overflow: hidden;
 }
 
 .graph-header > span:first-child {

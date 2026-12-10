@@ -89,9 +89,6 @@ const DEFAULT_OPTIONS: GraphOptions = {
   hideStashes: false,
 };
 
-/** How often remotes are fetched in the background. */
-const AUTO_FETCH_MS = 10 * 60 * 1000;
-
 /** How often the open tab's pull requests are reloaded. */
 const PULLS_MS = 2 * 60 * 1000;
 
@@ -128,12 +125,14 @@ interface Props {
   onOpen: (path: string) => void;
   /** Changes when hosting accounts do. */
   accountsTick: number;
+  /** Minutes between background fetches; 0 for none. */
+  autoFetchMinutes: number;
   /** Shows the hosting accounts. */
   onAccounts: () => void;
 }
 
 export function RepoView(props: Props) {
-  const { ref, repo, active, onOpen, accountsTick, onAccounts } = props;
+  const { ref, repo, active, onOpen, accountsTick, autoFetchMinutes, onAccounts } = props;
   const id = repo.sessionId;
   const [options, setOptions] = useState(DEFAULT_OPTIONS);
   const [reload, setReload] = useState(0);
@@ -320,16 +319,16 @@ export function RepoView(props: Props) {
   }, [busy]);
   const hasRemotes = (remotes.data?.length ?? 0) > 0;
   useEffect(() => {
-    if (!hasRemotes) return;
+    if (!hasRemotes || !autoFetchMinutes) return;
     const timer = setInterval(() => {
       if (busyRef.current !== null) return;
       commands
         .fetch(id, nextOpId(), null, true, new Channel<Progress>())
         .then(() => setReload((r) => r + 1))
         .catch(() => {});
-    }, AUTO_FETCH_MS);
+    }, autoFetchMinutes * 60_000);
     return () => clearInterval(timer);
-  }, [id, hasRemotes]);
+  }, [id, hasRemotes, autoFetchMinutes]);
 
   const stashAction = async (stash: StashRef, action: StashAction) => {
     const label = { apply: "Applying stash", pop: "Popping stash", drop: "Dropping stash" }[action];

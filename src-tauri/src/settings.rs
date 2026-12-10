@@ -28,9 +28,41 @@ pub struct Profile {
     pub accounts: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ThemeChoice {
+    /// Follow Windows.
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+/// What the Settings dialog changes.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Preferences {
+    pub theme: ThemeChoice,
+    /// Size of the whole interface in percent.
+    pub zoom: u32,
+    /// Minutes between background fetches; 0 turns them off.
+    pub auto_fetch_minutes: u32,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            theme: ThemeChoice::System,
+            zoom: 100,
+            auto_fetch_minutes: 10,
+        }
+    }
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct Data {
+    preferences: Preferences,
     recent: Vec<RecentRepo>,
     profiles: Vec<Profile>,
     /// Profile id by repository path.
@@ -55,6 +87,14 @@ impl Settings {
             file,
             data: Mutex::new(data),
         }
+    }
+
+    pub fn preferences(&self) -> Preferences {
+        self.data.lock().expect("settings lock").preferences.clone()
+    }
+
+    pub fn save_preferences(&self, preferences: Preferences) -> io::Result<()> {
+        self.update(|d| d.preferences = preferences)
     }
 
     pub fn recent(&self) -> Vec<RecentRepo> {
@@ -190,6 +230,28 @@ mod tests {
             },
             accounts: Vec::new(),
         }
+    }
+
+    #[test]
+    fn preferences_persist_and_have_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("settings.json"),
+            r#"{"preferences":{"zoom":120}}"#,
+        )
+        .unwrap();
+        let s = Settings::load(dir.path());
+        let mut preferences = s.preferences();
+        assert_eq!(
+            preferences,
+            Preferences {
+                zoom: 120,
+                ..Preferences::default()
+            }
+        );
+        preferences.theme = ThemeChoice::Dark;
+        s.save_preferences(preferences.clone()).unwrap();
+        assert_eq!(Settings::load(dir.path()).preferences(), preferences);
     }
 
     #[test]

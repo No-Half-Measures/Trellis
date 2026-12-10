@@ -53,6 +53,7 @@ export type {
 export type LfsInfo = B.LfsInfo_Serialize;
 export type LfsLock = B.LfsLock_Serialize;
 export type { LfsFile } from "../bindings";
+export type Preferences = B.Preferences_Serialize;
 export type HostedRepo = B.HostedRepo_Serialize;
 export type {
   Account,

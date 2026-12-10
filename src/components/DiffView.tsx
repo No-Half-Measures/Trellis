@@ -11,10 +11,9 @@ import { EditorView, lineNumbers } from "@codemirror/view";
 import { useEffect, useRef } from "react";
 import { formatSize, shortOid } from "../lib/format";
 import type { BlobContent, FileDiff, SubmoduleChange } from "../lib/types";
+import { useDark } from "../lib/useDark";
 
 export type DiffLayout = "split" | "unified";
-
-const prefersDark = () => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
 
 const editorTheme = EditorView.theme({
   "&": {
@@ -31,8 +30,7 @@ const editorTheme = EditorView.theme({
   },
 });
 
-function baseExtensions(language: Compartment): Extension[] {
-  const dark = prefersDark();
+function baseExtensions(language: Compartment, dark: boolean): Extension[] {
   return [
     lineNumbers(),
     EditorState.readOnly.of(true),
@@ -146,6 +144,7 @@ function TextDiff({
   layout: DiffLayout;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  const dark = useDark();
 
   useEffect(() => {
     const parent = host.current;
@@ -153,8 +152,8 @@ function TextDiff({
     const language = new Compartment();
     if (layout === "split") {
       const view = new MergeView({
-        a: { doc: oldText, extensions: baseExtensions(language) },
-        b: { doc: newText, extensions: baseExtensions(language) },
+        a: { doc: oldText, extensions: baseExtensions(language, dark) },
+        b: { doc: newText, extensions: baseExtensions(language, dark) },
         parent,
         collapseUnchanged: collapse,
         gutter: true,
@@ -167,7 +166,7 @@ function TextDiff({
       state: EditorState.create({
         doc: newText,
         extensions: [
-          baseExtensions(language),
+          baseExtensions(language, dark),
           unifiedMergeView({
             original: oldText,
             mergeControls: false,
@@ -178,7 +177,7 @@ function TextDiff({
     });
     loadLanguage(path, language, [view]);
     return () => view.destroy();
-  }, [oldText, newText, path, layout]);
+  }, [oldText, newText, path, layout, dark]);
 
   return <div className="code-host" ref={host} />;
 }
@@ -186,17 +185,18 @@ function TextDiff({
 /** A read-only file at one commit. */
 export function CodeView({ text, path }: { text: string; path: string }) {
   const host = useRef<HTMLDivElement>(null);
+  const dark = useDark();
   useEffect(() => {
     const parent = host.current;
     if (!parent) return;
     const language = new Compartment();
     const view = new EditorView({
       parent,
-      state: EditorState.create({ doc: text, extensions: baseExtensions(language) }),
+      state: EditorState.create({ doc: text, extensions: baseExtensions(language, dark) }),
     });
     loadLanguage(path, language, [view]);
     return () => view.destroy();
-  }, [text, path]);
+  }, [text, path, dark]);
   return <div className="code-host" ref={host} />;
 }
 

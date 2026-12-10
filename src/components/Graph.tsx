@@ -5,6 +5,7 @@ import { initials, laneColor, personColor, relativeTime, shortOid } from "../lib
 import { dropHandlers, startDrag, type DragItem, type DropTarget } from "../lib/dnd";
 import { remoteName } from "../lib/repoActions";
 import type { CommitStatus, GraphRow, GraphSummary, RefLabel } from "../lib/types";
+import { useDark } from "../lib/useDark";
 import { StatusBadge } from "./StatusBadge";
 
 const ROW_H = 28;
@@ -70,6 +71,8 @@ export function Graph(props: Props) {
   const [viewH, setViewH] = useState(0);
   const [userW, setUserW] = useState(loadGraphWidth);
   const total = summary.totalRows;
+  // Redraws the canvas in the new colors.
+  useDark();
   /** List index of graph row 0; the WIP row, when shown, takes index 0. */
   const off = wip ? 1 : 0;
   const graphW = userW ?? Math.min(Math.max(summary.maxCols + 1, 3) * LANE_W, MAX_GRAPH_W);
@@ -370,7 +373,7 @@ export function Graph(props: Props) {
 }
 
 const columns = (graphW: number) =>
-  `${REFS_W}px ${graphW}px minmax(120px, 1fr) 18px 130px 76px 64px`;
+  `${REFS_W}px ${graphW}px minmax(120px, 1fr) 18px minmax(28px, 130px) minmax(50px, 76px) minmax(0, 64px)`;
 
 interface RowCellsProps {
   row: GraphRow;

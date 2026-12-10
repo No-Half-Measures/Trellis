@@ -23,7 +23,7 @@ use hosting::{
     Client, CommitStatus, DeviceCode, NewPullRequest, Provider, PullRequest, RemoteRepo,
 };
 use serde::Serialize;
-use settings::{Profile, RecentRepo, Settings};
+use settings::{Preferences, Profile, RecentRepo, Settings, ThemeChoice};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager};
 use tauri_specta::{Builder, Event, collect_commands, collect_events};
@@ -267,6 +267,36 @@ fn git_info(state: State<'_>) -> Result<GitInfo, IpcError> {
     Ok(GitInfo {
         version: state.git()?.version().to_string(),
     })
+}
+
+#[tauri::command]
+#[specta::specta]
+fn preferences(state: State<'_>) -> Preferences {
+    state.settings.preferences()
+}
+
+#[tauri::command]
+#[specta::specta]
+fn save_preferences(
+    app: tauri::AppHandle,
+    state: State<'_>,
+    preferences: Preferences,
+) -> Result<(), IpcError> {
+    apply_appearance(&app, &preferences);
+    Ok(state.settings.save_preferences(preferences)?)
+}
+
+/// The web view reports the theme to the page as `prefers-color-scheme`.
+fn apply_appearance(app: &tauri::AppHandle, preferences: &Preferences) {
+    app.set_theme(match preferences.theme {
+        ThemeChoice::System => None,
+        ThemeChoice::Light => Some(tauri::Theme::Light),
+        ThemeChoice::Dark => Some(tauri::Theme::Dark),
+    });
+    for window in app.webview_windows().values() {
+        // Out of range, the settings could not be reached to change it back.
+        let _ = window.set_zoom(f64::from(preferences.zoom.clamp(50, 200)) / 100.0);
+    }
 }
 
 /// Repository paths given on the command line, e.g. `trellis C:/src/repo`.
@@ -948,6 +978,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
         .commands(collect_commands![
             git_info,
             startup_paths,
+            preferences,
+            save_preferences,
             recent_repos,
             remove_recent_repo,
             profiles,
@@ -1089,11 +1121,13 @@ pub fn run() {
                 Ok(config) => git.with_helper(config),
                 Err(_) => git,
             });
+            let settings = Settings::load(&config_dir);
+            apply_appearance(app.handle(), &settings.preferences());
             app.manage(AppState {
                 git: git.map_err(|e| e.to_string()),
                 sessions: Mutex::default(),
                 next_id: AtomicU32::new(1),
-                settings: Settings::load(&config_dir),
+                settings,
                 ops: Mutex::default(),
                 helper,
                 terminals: Mutex::default(),

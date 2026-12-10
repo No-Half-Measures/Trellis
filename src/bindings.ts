@@ -9,6 +9,8 @@ export const commands = {
 	gitInfo: (options?: InvokeOptions) => __TAURI_INVOKE<GitInfo>("git_info", undefined, options),
 	/**  Repository paths given on the command line, e.g. `trellis C:/src/repo`. */
 	startupPaths: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("startup_paths", undefined, options),
+	preferences: (options?: InvokeOptions) => __TAURI_INVOKE<Preferences_Serialize>("preferences", undefined, options),
+	savePreferences: (preferences: Preferences_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("save_preferences", { preferences }, options),
 	recentRepos: (options?: InvokeOptions) => __TAURI_INVOKE<RecentRepo[]>("recent_repos", undefined, options),
 	removeRecentRepo: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("remove_recent_repo", { path }, options),
 	profiles: (options?: InvokeOptions) => __TAURI_INVOKE<Profile_Serialize[]>("profiles", undefined, options),
@@ -778,6 +780,27 @@ export type OpenedRepo_Serialize = {
 	summary: RepoSummary_Serialize,
 };
 
+/**  What the Settings dialog changes. */
+export type Preferences = Preferences_Serialize | Preferences_Deserialize;
+
+/**  What the Settings dialog changes. */
+export type Preferences_Deserialize = {
+	theme?: ThemeChoice,
+	/**  Size of the whole interface in percent. */
+	zoom?: number,
+	/**  Minutes between background fetches; 0 turns them off. */
+	autoFetchMinutes?: number,
+};
+
+/**  What the Settings dialog changes. */
+export type Preferences_Serialize = {
+	theme: ThemeChoice,
+	/**  Size of the whole interface in percent. */
+	zoom: number,
+	/**  Minutes between background fetches; 0 turns them off. */
+	autoFetchMinutes: number,
+};
+
 export type Profile = Profile_Serialize | Profile_Deserialize;
 
 export type Profile_Deserialize = {
@@ -1098,6 +1121,10 @@ export type TerminalShell = {
 	id: string,
 	name: string,
 };
+
+export type ThemeChoice = 
+/**  Follow Windows. */
+"system" | "light" | "dark";
 
 export type UndoEntry = {
 	/**  Increases with each recorded action (a decimal number). */

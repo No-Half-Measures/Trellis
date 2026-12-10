@@ -300,11 +300,9 @@ pre.error {
 
 .repo {
   display: grid;
-  grid-template: "toolbar toolbar toolbar" auto "sidebar center details" 1fr / clamp(
-      180px,
-      17vw,
-      230px
-    ) minmax(0, 1fr) clamp(260px, 25vw, 340px);
+  grid-template:
+    "toolbar toolbar toolbar" auto "sidebar center details" 1fr / clamp(180px, 17vw, 230px)
+    minmax(0, 1fr) clamp(260px, 25vw, 340px);
   height: 100%;
 }
 

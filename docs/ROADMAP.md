@@ -91,8 +91,10 @@ are rough. Each phase ends with a usable build and a tagged pre-release.
 
 - [x] Settings UI, themes
 - [x] Accessibility pass (keyboard nav, contrast, screen reader labels)
-- NSIS installer, code signing, `tauri-plugin-updater` with signed releases
-- User docs site, screenshots, changelog
+- [x] NSIS installer, `tauri-plugin-updater` with signed releases
+- [x] User docs site, screenshots, changelog
+- Code signing: needs a certificate, see [RELEASING.md](RELEASING.md#code-signing)
+- Publish 1.0.0
 
 **Total:** roughly 6–8 months part-time.
 

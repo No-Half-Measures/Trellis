@@ -26,6 +26,9 @@ draft.
    | Variable | `UPDATER_PUBKEY` | contents of `trellis-updates.key.pub` |
    | Variable, optional | `TRELLIS_GITHUB_CLIENT_ID`, `TRELLIS_GITLAB_CLIENT_ID` | see the [README](../README.md#browser-sign-in) |
 
+3. Under Settings → Pages, set the source to "GitHub Actions". The Site
+   workflow then publishes the user guide whenever it changes on `main`.
+
 The repository must be public. The app downloads updates from its releases
 page without signing in.
 

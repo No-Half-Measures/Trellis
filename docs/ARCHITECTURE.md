@@ -261,6 +261,19 @@ folder. The theme is set on the window, so the title bar and native dialogs
 follow it, and the page sees it as `prefers-color-scheme`. Shortcuts and
 layout choices are only used by the page and stay in its local storage.
 
+## Updates
+
+`tauri-plugin-updater` looks at `latest.json` in the newest GitHub release and
+only installs files signed with the project's update key. The address and
+public key are passed in when a release is built (`scripts/release.mjs`), so
+other builds never look for updates. The steps are in
+[RELEASING.md](RELEASING.md).
+
+Installing ends the app, so it is refused while a git operation runs, and new
+ones are held back meanwhile (`Session::pause`). The updater starts the
+installer before the app has finished closing; `installer-hooks.nsh` waits for
+that.
+
 ## Profiles
 
 A profile (`Profile` in the app settings) has a label, author name and email,

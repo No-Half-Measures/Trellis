@@ -153,7 +153,6 @@ Measured on a mid-range Windows laptop with an SSD.
 
 ## Open questions
 
-- Logo.
 - Whether to bundle MinGit or require Git for Windows. The current plan
   requires Git ≥ 2.40 and shows a guided install prompt if it is missing.
 - Avatars: Gravatar lookups leak email hashes to a third party, so they are

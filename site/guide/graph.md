@@ -1,0 +1,32 @@
+# Graph and search
+
+Each row is a commit, newest at the top. Uncommitted changes are the **// WIP**
+row above them.
+
+Select a commit to see its message, author and files. Click a file for its
+diff, or choose **History** or **Blame** next to it.
+
+## Show less
+
+- The **Remotes**, **Tags** and **Stashes** boxes in the toolbar hide those
+  from the graph.
+- Point at a branch on the left to hide it (◉) or to show only it (**S**).
+  **Reset** in the toolbar shows everything again.
+
+## Search
+
+Press `Ctrl+F` and type. Matching commits stay bright, and `Enter` and
+`Shift+Enter` go through them. Words match the message, author and SHA. To be
+more specific:
+
+| Type | To find commits |
+| --- | --- |
+| `message:login` | with "login" in the message |
+| `author:ann` | by Ann |
+| `@me` | by you |
+| `file:src/app.ts` | that changed this file |
+| `change:retryCount` | that added or removed this text |
+| `commit:1a2b3c` | whose SHA starts like this |
+| `after:2026-01-01` | after a date, or `before:` one |
+
+Combine them, and put quotes around values with spaces: `author:"Ann Lee" file:docs`.

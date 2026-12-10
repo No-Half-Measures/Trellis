@@ -1,0 +1,16 @@
+:root {
+  --vp-c-brand-1: #28705f;
+  --vp-c-brand-2: #328a75;
+  --vp-c-brand-3: #28705f;
+}
+
+.dark {
+  --vp-c-brand-1: #4fb59f;
+  --vp-c-brand-2: #3f9c88;
+  --vp-c-brand-3: #28705f;
+}
+
+.vp-doc img {
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 8px;
+}

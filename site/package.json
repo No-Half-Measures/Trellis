@@ -1,0 +1,13 @@
+{
+  "name": "trellis-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vitepress dev",
+    "build": "vitepress build"
+  },
+  "devDependencies": {
+    "vitepress": "^1.6.4"
+  },
+  "license": "GPL-3.0-or-later"
+}

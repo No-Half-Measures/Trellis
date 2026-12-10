@@ -5,7 +5,7 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist", "target", "src-tauri", "src/bindings.ts"] },
+  { ignores: ["dist", "target", "src-tauri", "src/bindings.ts", "site/.vitepress/{cache,dist}"] },
   {
     files: ["**/*.{ts,tsx}"],
     extends: [

@@ -1,4 +1,5 @@
 dist
+site/.vitepress/cache
 target
 src-tauri/gen
 src/bindings.ts

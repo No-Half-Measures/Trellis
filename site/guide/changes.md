@@ -1,0 +1,29 @@
+# Changes and commits
+
+Select the **// WIP** row, or press `Ctrl+Shift+G`, to see uncommitted
+changes.
+
+![Staging single lines of a file](/changes.png)
+
+## Stage
+
+Point at a file to stage, discard or stash it. To stage part of it, open the
+file, then use **Stage hunk**, or click single lines and choose **Stage
+lines**. `Shift`+click selects a range.
+
+Discarded changes can be brought back with [Undo](./undo).
+
+## Commit
+
+Write a summary and press `Ctrl+Enter`. The number next to the summary counts
+down from 50 characters.
+
+- **Amend** replaces the previous commit and starts with its message.
+- **Sign off** adds a `Signed-off-by` line.
+
+Your Git hooks run as usual, and their output is shown.
+
+## Stash
+
+**Stash** in the toolbar puts all changes aside, including new files, and
+**Pop** brings the newest stash back. The others are listed on the left.

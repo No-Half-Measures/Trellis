@@ -22,6 +22,7 @@ import {
   pull,
   PULL_MODE_KEY,
   pullMenu,
+  openWebPage,
   pullModePref,
   pushBranch,
   refMenu,
@@ -64,6 +65,7 @@ import type {
   Worktree,
 } from "../lib/types";
 import { useAsync } from "../lib/useAsync";
+import { useCommitStatuses } from "../lib/useCommitStatuses";
 import { CommitPanel } from "./CommitPanel";
 import { ContextMenu, type MenuState } from "./ContextMenu";
 import { FileView, OpenFile } from "./FileView";
@@ -224,6 +226,15 @@ export function RepoView(props: Props) {
     const timer = setInterval(() => setPullsTick((t) => t + 1), PULLS_MS);
     return () => clearInterval(timer);
   }, [active, account]);
+  const [visibleCommits, setVisibleCommits] = useState("");
+  const statuses = useCommitStatuses(
+    id,
+    account && `${pullsKey}:${accountsTick}`,
+    active,
+    [
+      ...new Set([...visibleCommits.split(" "), ...(pulls.data ?? []).map((p) => p.headOid)]),
+    ].filter(Boolean),
+  );
   const selectedCommit = useAsync<GraphRow | undefined>(
     selected && graph.data ? `${graphKey}:${selected.row}:${selected.oid}` : null,
     async () =>
@@ -968,6 +979,8 @@ export function RepoView(props: Props) {
           hosted={hosted.data ?? null}
           pulls={pulls.data}
           pullsError={pulls.error}
+          statuses={statuses}
+          onOpenStatus={(url) => void openWebPage(actions, url)}
           onPullMenu={(p, x, y) => setMenu({ x, y, items: pullMenu(actions, p) })}
           onPull={(p) =>
             void jumpToOid(
@@ -1080,6 +1093,9 @@ export function RepoView(props: Props) {
               onSelectWip={selectWip}
               onRowMenu={(row, x, y) => setMenu({ x, y, items: commitMenu(actions, row) })}
               onDrop={onDrop}
+              statuses={statuses}
+              onOpenStatus={(url) => void openWebPage(actions, url)}
+              onVisible={setVisibleCommits}
             />
           )}
         </div>

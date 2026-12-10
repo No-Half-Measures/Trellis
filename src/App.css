@@ -12,6 +12,7 @@
   --added: #2c8a4b;
   --deleted: #c0392b;
   --renamed: #2d6fb8;
+  --pending: #a36a00;
   --mono: "Cascadia Mono", Consolas, monospace;
   font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
   font-size: 13px;
@@ -35,6 +36,7 @@
     --added: #5cc47e;
     --deleted: #ef7b6f;
     --renamed: #6ea8ec;
+    --pending: #e0b050;
     color-scheme: dark;
   }
 }
@@ -1830,4 +1832,26 @@ button.danger-button {
   padding: 2px 8px 4px 20px;
   font-size: 12px;
   overflow-wrap: anywhere;
+}
+
+.ci-badge {
+  flex: none;
+  width: 18px;
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.ci-badge.success {
+  color: var(--added);
+}
+
+.ci-badge.failure {
+  color: var(--deleted);
+}
+
+.ci-badge.pending {
+  color: var(--pending);
 }

@@ -19,7 +19,9 @@ use git_core::{
     UndoState, WorkingDiff, WorkingStatus, Worktree, WorktreeTarget,
 };
 use helper::{AskpassPrompt, EditRequest, HelperClosed, HelperEvent, HelperServer};
-use hosting::{Client, DeviceCode, NewPullRequest, Provider, PullRequest, RemoteRepo};
+use hosting::{
+    Client, CommitStatus, DeviceCode, NewPullRequest, Provider, PullRequest, RemoteRepo,
+};
 use serde::Serialize;
 use settings::{Profile, RecentRepo, Settings};
 use tauri::ipc::Channel;
@@ -700,6 +702,22 @@ async fn pull_requests(
     .await
 }
 
+/// The CI results of those `oids` that have any.
+#[tauri::command]
+#[specta::specta]
+async fn commit_statuses(
+    app: tauri::AppHandle,
+    session_id: u32,
+    oids: Vec<String>,
+) -> Result<Vec<CommitStatus>, IpcError> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let (client, _, path) = state.hosting_client(&*state.session(session_id)?)?;
+        Ok(client.commit_statuses(&path, &oids)?)
+    })
+    .await
+}
+
 /// The branch new pull requests go into by default.
 #[tauri::command]
 #[specta::specta]
@@ -1009,6 +1027,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             open_web_page,
             hosted_repo,
             pull_requests,
+            commit_statuses,
             default_branch,
             create_pull_request,
             checkout_pull_request,

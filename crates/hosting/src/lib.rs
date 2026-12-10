@@ -7,6 +7,7 @@ mod auth;
 mod client;
 mod pulls;
 mod remote;
+mod statuses;
 
 use serde::{Deserialize, Serialize};
 
@@ -14,6 +15,7 @@ pub use auth::{DeviceCode, Token, client_id, device_login, refresh};
 pub use client::Client;
 pub use pulls::{NewPullRequest, PullRequest};
 pub use remote::{RemoteRepo, parse_remote, server_url};
+pub use statuses::{CommitState, CommitStatus};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

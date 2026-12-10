@@ -10,6 +10,7 @@ import {
 } from "../lib/repoActions";
 import type {
   BranchRef,
+  CommitStatus,
   GraphOptions,
   HostedRepo,
   PullRequest,
@@ -20,6 +21,7 @@ import type {
   Submodule,
   Worktree,
 } from "../lib/types";
+import { StatusBadge } from "./StatusBadge";
 
 interface Props {
   refs: RefList;
@@ -43,6 +45,9 @@ interface Props {
   /** `undefined` until loaded. */
   pulls: PullRequest[] | undefined;
   pullsError: string | undefined;
+  /** CI results by commit. */
+  statuses: Map<string, CommitStatus>;
+  onOpenStatus: (url: string) => void;
   onPullMenu: (pull: PullRequest, x: number, y: number) => void;
   onPull: (pull: PullRequest) => void;
   onCheckoutPull: (pull: PullRequest) => void;
@@ -287,6 +292,7 @@ Tracking ${r.upstream.name}${r.upstream.gone ? " (gone)" : ""}`
                 <span className="muted">#{p.number}</span> {p.title}
               </span>
               {p.draft && <span className="tracking muted">draft</span>}
+              <StatusBadge status={props.statuses.get(p.headOid)} onOpen={props.onOpenStatus} />
             </div>
           ))}
       </>,

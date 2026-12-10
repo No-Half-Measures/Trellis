@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
-use hosting::{Client, Error, NewPullRequest, Provider, Token, device_login, refresh};
+use hosting::{Client, CommitState, Error, NewPullRequest, Provider, Token, device_login, refresh};
 
 /// Serves `answers` in order and records each request.
 struct Server {
@@ -230,4 +230,86 @@ fn gitlab_merge_requests() {
     );
     assert!(requests[2].body.contains(r#""target_project_id":9"#));
     assert!(requests[2].body.contains(r#""title":"Draft: T""#));
+}
+
+fn oids(list: &[&str]) -> Vec<String> {
+    list.iter().map(|o| (*o).to_owned()).collect()
+}
+
+#[test]
+fn github_commit_statuses() {
+    let s = Server::start(&[
+        (
+            200,
+            r#"{"data":{"repository":{
+                "c0":{"statusCheckRollup":{"state":"ERROR"}},
+                "c1":{"statusCheckRollup":null},
+                "c2":null,
+                "c3":{"statusCheckRollup":{"state":"EXPECTED"}}}},
+                "errors":[{"message":"one commit is not available"}]}"#,
+        ),
+        (
+            200,
+            r#"{"data":{"repository":null},"errors":[{"message":"No such repository"}]}"#,
+        ),
+    ]);
+    let c = s.client(Provider::GitHub);
+    let found = c
+        .commit_statuses("o/r", &oids(&["aa", "\") { id }", "bb", "cc", "dd"]))
+        .unwrap();
+    let states: Vec<_> = found.iter().map(|f| (f.oid.as_str(), f.state)).collect();
+    assert_eq!(
+        states,
+        [("aa", CommitState::Failure), ("dd", CommitState::Pending)]
+    );
+    assert_eq!(found[0].url, format!("{}/o/r/commit/aa/checks", s.url));
+    assert_eq!(
+        c.commit_statuses("o/r", &oids(&["aa"]))
+            .unwrap_err()
+            .to_string(),
+        "No such repository"
+    );
+    let requests = s.requests();
+    assert_eq!(requests[0].line, "POST /api/graphql");
+    assert!(!requests[0].body.contains("{ id }"));
+}
+
+#[test]
+fn github_commit_statuses_are_batched() {
+    let empty = r#"{"data":{"repository":{}}}"#;
+    let s = Server::start(&[(200, empty), (200, empty)]);
+    let many: Vec<_> = (0..60).map(|i| format!("{i:040x}")).collect();
+    let c = s.client(Provider::GitHub);
+    assert!(c.commit_statuses("o/r", &many).unwrap().is_empty());
+    let sizes: Vec<_> = s
+        .requests()
+        .iter()
+        .map(|r| r.body.matches("object(").count())
+        .collect();
+    assert_eq!(sizes, [50, 10]);
+}
+
+#[test]
+fn gitlab_commit_statuses() {
+    let s = Server::start(&[(
+        200,
+        r#"[{"sha":"aa","status":"skipped","web_url":"4"},
+            {"sha":"aa","status":"success","web_url":"3"},
+            {"sha":"aa","status":"failed","web_url":"2"},
+            {"sha":"zz","status":"failed","web_url":"1"}]"#,
+    )]);
+    let found = s
+        .client(Provider::GitLab)
+        .commit_statuses("g/r", &oids(&["aa", "bb"]))
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        (found[0].state, found[0].url.as_str()),
+        (CommitState::Success, "3")
+    );
+    assert!(
+        s.requests()[0]
+            .line
+            .starts_with("GET /api/v4/projects/g%2Fr/pipelines?")
+    );
 }

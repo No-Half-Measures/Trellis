@@ -4,13 +4,16 @@ import { commands } from "../bindings";
 import { initials, laneColor, personColor, relativeTime, shortOid } from "../lib/format";
 import { dropHandlers, startDrag, type DragItem, type DropTarget } from "../lib/dnd";
 import { remoteName } from "../lib/repoActions";
-import type { GraphRow, GraphSummary, RefLabel } from "../lib/types";
+import type { CommitStatus, GraphRow, GraphSummary, RefLabel } from "../lib/types";
+import { StatusBadge } from "./StatusBadge";
 
 const ROW_H = 28;
 const LANE_W = 16;
 const PAGE = 200;
 const REFS_W = 170;
 const HEADER_H = 26;
+/** How long scrolling must rest before the rows in view are reported. */
+const VISIBLE_MS = 400;
 const MAX_GRAPH_W = 12 * LANE_W;
 
 /** The user's graph column width, or `null` to size it to the graph. */
@@ -49,11 +52,17 @@ interface Props {
   onRowMenu: (row: GraphRow, x: number, y: number) => void;
   /** A branch or commit was dropped on a row's local branch. */
   onDrop: (item: DragItem, target: DropTarget, x: number, y: number) => void;
+  /** CI results by commit. */
+  statuses: Map<string, CommitStatus>;
+  onOpenStatus: (url: string) => void;
+  /** The commits in view, separated by spaces. Must be a stable function. */
+  onVisible: (oids: string) => void;
 }
 
 export function Graph(props: Props) {
   const { sessionId, summary, selectedRow, onSelect, highlight, scrollTo } = props;
   const { wip, wipSelected, onSelectWip, onRowMenu, onDrop } = props;
+  const { statuses, onOpenStatus, onVisible } = props;
   const scrollRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const requested = useRef(new Set<number>());
@@ -110,6 +119,16 @@ export function Graph(props: Props) {
       );
     }
   }, [first, last, sessionId]);
+
+  const visible = items
+    .map((item) => rowAt(item.index - off))
+    .filter((row) => row && !row.isStash)
+    .map((row) => row!.oid)
+    .join(" ");
+  useEffect(() => {
+    const timer = setTimeout(() => onVisible(visible), VISIBLE_MS);
+    return () => clearTimeout(timer);
+  }, [visible, onVisible]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -271,6 +290,7 @@ export function Graph(props: Props) {
             />
           </span>
           <span>Commit message</span>
+          <span />
           <span>Author</span>
           <span>Date</span>
           <span>SHA</span>
@@ -335,7 +355,11 @@ export function Graph(props: Props) {
                   onRowMenu(row, e.clientX, e.clientY);
                 }}
               >
-                {row ? <RowCells row={row} /> : <span className="loading-row">…</span>}
+                {row ? (
+                  <RowCells row={row} status={statuses.get(row.oid)} onOpenStatus={onOpenStatus} />
+                ) : (
+                  <span className="loading-row">…</span>
+                )}
               </div>
             );
           })}
@@ -345,9 +369,16 @@ export function Graph(props: Props) {
   );
 }
 
-const columns = (graphW: number) => `${REFS_W}px ${graphW}px minmax(120px, 1fr) 130px 76px 64px`;
+const columns = (graphW: number) =>
+  `${REFS_W}px ${graphW}px minmax(120px, 1fr) 18px 130px 76px 64px`;
 
-function RowCells({ row }: { row: GraphRow }) {
+interface RowCellsProps {
+  row: GraphRow;
+  status: CommitStatus | undefined;
+  onOpenStatus: (url: string) => void;
+}
+
+function RowCells({ row, status, onOpenStatus }: RowCellsProps) {
   return (
     <>
       <span className="row-refs">
@@ -356,6 +387,9 @@ function RowCells({ row }: { row: GraphRow }) {
       <span />
       <span className="row-message" title={row.summary}>
         {row.summary}
+      </span>
+      <span>
+        <StatusBadge status={status} onOpen={onOpenStatus} />
       </span>
       <span className="row-author" title={`${row.authorName} <${row.authorEmail}>`}>
         <span className="avatar" style={{ background: personColor(row.authorEmail) }}>

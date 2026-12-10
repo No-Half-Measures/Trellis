@@ -18,6 +18,8 @@ pub(crate) fn http() -> Result<reqwest::blocking::Client> {
 pub struct Client {
     http: reqwest::blocking::Client,
     pub(crate) provider: Provider,
+    /// Where its web pages are.
+    pub(crate) server: String,
     /// Such as `https://api.github.com` or `https://gitlab.com/api/v4`.
     api: String,
     token: String,
@@ -37,6 +39,7 @@ impl Client {
         Ok(Self {
             http: http()?,
             provider,
+            server: server.to_owned(),
             api,
             token,
         })
@@ -60,6 +63,13 @@ impl Client {
 
     pub(crate) fn post<T: DeserializeOwned>(&self, path: &str, body: &Value) -> Result<T> {
         self.send(self.http.post(format!("{}/{path}", self.api)).json(body))
+    }
+
+    /// GitHub only.
+    pub(crate) fn graphql<T: DeserializeOwned>(&self, body: &Value) -> Result<T> {
+        // `https://api.github.com/graphql`, or `/api/graphql` on other servers.
+        let root = self.api.trim_end_matches("/v3");
+        self.send(self.http.post(format!("{root}/graphql")).json(body))
     }
 
     /// The user name the token belongs to.
@@ -90,7 +100,7 @@ fn check(response: Response) -> Result<Response> {
 
 /// The messages in an error body: a string, a list, or lists by field, under
 /// `message` and, on GitHub, `errors`.
-fn error_text(body: &Value) -> Option<String> {
+pub(crate) fn error_text(body: &Value) -> Option<String> {
     fn collect(value: &Value, out: &mut Vec<String>) {
         match value {
             Value::String(s) => out.push(s.clone()),

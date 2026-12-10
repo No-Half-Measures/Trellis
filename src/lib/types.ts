@@ -54,7 +54,14 @@ export type LfsInfo = B.LfsInfo_Serialize;
 export type LfsLock = B.LfsLock_Serialize;
 export type { LfsFile } from "../bindings";
 export type HostedRepo = B.HostedRepo_Serialize;
-export type { Account, DeviceCode, Provider, PullRequest } from "../bindings";
+export type {
+  Account,
+  CommitState,
+  CommitStatus,
+  DeviceCode,
+  Provider,
+  PullRequest,
+} from "../bindings";
 export type Submodule = B.Submodule_Serialize;
 export type SubmoduleChange = B.SubmoduleChange_Serialize;
 export type Worktree = B.Worktree_Serialize;

@@ -102,6 +102,8 @@ export const commands = {
 	openWebPage: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_web_page", { url }, options),
 	hostedRepo: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<HostedRepo_Serialize | null>("hosted_repo", { sessionId }, options),
 	pullRequests: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<PullRequest[]>("pull_requests", { sessionId }, options),
+	/**  The CI results of those `oids` that have any. */
+	commitStatuses: (sessionId: number, oids: string[], options?: InvokeOptions) => __TAURI_INVOKE<CommitStatus[]>("commit_statuses", { sessionId, oids }, options),
 	/**  The branch new pull requests go into by default. */
 	defaultBranch: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<string>("default_branch", { sessionId }, options),
 	/**  Opens a pull request from a branch already pushed to `source_remote`. */
@@ -259,6 +261,8 @@ export type CommitResult = {
 	output: string,
 };
 
+export type CommitState = "success" | "failure" | "pending";
+
 /**  Lines added and removed by a commit, against its first parent. */
 export type CommitStats = CommitStats_Serialize | CommitStats_Deserialize;
 
@@ -274,6 +278,13 @@ export type CommitStats_Serialize = {
 	added: number,
 	removed: number,
 	files: FileStat_Serialize[],
+};
+
+export type CommitStatus = {
+	oid: string,
+	state: CommitState,
+	/**  The web page with the results. */
+	url: string,
 };
 
 /**

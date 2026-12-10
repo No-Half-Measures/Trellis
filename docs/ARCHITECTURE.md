@@ -299,6 +299,10 @@ prefer.
   - Creating one pushes the branch first if needed, always to a remote branch
     of the same name. A new branch often tracks the shared branch it was
     started from, which must not receive the commits.
+- **CI status** is shown for the commits in view and pull request heads, and
+  asked for again after a minute while the tab is active. GitHub answers for
+  up to 50 commits per GraphQL query. GitLab has no such query, so only its
+  100 newest pipelines are used.
 - Git transport never depends on these tokens. Fetch and push still go
   through the user's credential helper.
 

@@ -16,6 +16,7 @@ import type {
   Remote,
   Run,
   RunNetwork,
+  Submodule,
   Worktree,
 } from "./types";
 
@@ -29,6 +30,9 @@ export interface ActionContext {
   runNetwork: RunNetwork;
   remotes: Remote[];
   worktrees: Worktree[];
+  submodules: Submodule[];
+  /** The folder submodule paths are relative to. */
+  root: string;
   /** Opens a repository folder in its own tab. */
   openPath: (path: string) => void;
   openDialog: (spec: DialogSpec) => void;
@@ -215,6 +219,96 @@ export function worktreeMenu(ctx: ActionContext, worktree: Worktree): MenuItem[]
               },
         ] as MenuItem[])
       : []),
+  ];
+}
+
+export const submodulePath = (ctx: ActionContext, submodule: Submodule) =>
+  `${ctx.root}/${submodule.path}`;
+
+/** Checks out the recorded commits, cloning first where needed. */
+export async function updateSubmodules(ctx: ActionContext, submodules: Submodule[]) {
+  const moved = submodules.filter((s) => s.state === "moved");
+  if (moved.length > 0) {
+    const ok = await confirm(
+      `${moved.map((s) => s.path).join(", ")} will switch to the recorded commit. Commits made there that are not on a branch become hard to find.`,
+      { title: "Update submodules", kind: "warning", okLabel: "Update" },
+    );
+    if (!ok) return;
+  }
+  await ctx.runNetwork(
+    "Updating submodules",
+    (op, progress) =>
+      commands.updateSubmodules(
+        ctx.sessionId,
+        op,
+        submodules.map((s) => s.path),
+        false,
+        progress,
+      ),
+    {
+      success: () =>
+        submodules.length === 1
+          ? `Updated ${submodules[0].path}`
+          : `Updated ${submodules.length} submodules`,
+    },
+  );
+}
+
+/** Menu for a submodule in the sidebar. */
+export function submoduleMenu(ctx: ActionContext, submodule: Submodule): MenuItem[] {
+  const { path, state, url } = submodule;
+  const cloned = submodule.head !== null;
+  return [
+    {
+      label: "Open in a tab",
+      disabled: !cloned,
+      onSelect: () => ctx.openPath(submodulePath(ctx, submodule)),
+    },
+    "separator",
+    {
+      label: cloned ? "Check out the recorded commit" : "Clone",
+      disabled: state === "upToDate" || state === "conflicted",
+      onSelect: () => void updateSubmodules(ctx, [submodule]),
+    },
+    {
+      label: "Update to the latest remote commit",
+      disabled: state === "conflicted",
+      onSelect: () =>
+        void ctx.runNetwork(
+          `Updating ${path}`,
+          (op, progress) => commands.updateSubmodules(ctx.sessionId, op, [path], true, progress),
+          { success: () => `Updated ${path}. Stage and commit it to record the new commit.` },
+        ),
+    },
+    {
+      label: "Use the URL from .gitmodules",
+      disabled: !cloned,
+      onSelect: () =>
+        void ctx.run("Syncing URL", () => commands.syncSubmodule(ctx.sessionId, path), {
+          success: () => `${path} now fetches from the URL in .gitmodules`,
+        }),
+    },
+    "separator",
+    {
+      label: "Copy URL",
+      disabled: !url,
+      onSelect: () => void navigator.clipboard?.writeText(url ?? ""),
+    },
+    {
+      label: "Remove…",
+      danger: true,
+      disabled: state === "conflicted",
+      onSelect: async () => {
+        const ok = await confirm(
+          `Delete the folder ${path} and stage its removal? Submodules with local changes are not removed.`,
+          { title: "Remove submodule", kind: "warning", okLabel: "Remove" },
+        );
+        if (ok)
+          await ctx.run("Removing submodule", () => commands.removeSubmodule(ctx.sessionId, path), {
+            success: () => `Removed ${path}. Commit to record it.`,
+          });
+      },
+    },
   ];
 }
 
@@ -559,6 +653,7 @@ export function refPaletteItems(ctx: ActionContext): PaletteItem[] {
     ...ctx.worktrees.flatMap((w) =>
       paletteItems(`Worktree ${folderName(w.path)}`, worktreeMenu(ctx, w)),
     ),
+    ...ctx.submodules.flatMap((s) => paletteItems(`Submodule ${s.path}`, submoduleMenu(ctx, s))),
   ];
 }
 

@@ -194,6 +194,15 @@ fn classify_git_path(rel: &Path) -> RepoChange {
                 worktree: false,
             }
         }
+        // A commit or checkout inside a submodule, whose name may have slashes.
+        "modules" => RepoChange {
+            refs: false,
+            worktree: !name.contains("/logs/")
+                && !name.contains("/objects/")
+                && (name.ends_with("/HEAD")
+                    || name.ends_with("/index")
+                    || name.contains("/refs/heads/")),
+        },
         _ => RepoChange::default(),
     }
 }
@@ -215,6 +224,10 @@ mod tests {
         assert!(c("worktrees/x/HEAD").refs);
         assert!(!c("worktrees/x/index").any());
         assert!(!c("worktrees/x/logs/HEAD").any());
+        assert!(c("modules/lib/a/HEAD").worktree);
+        assert!(c("modules/a/refs/heads/main").worktree);
+        assert!(!c("modules/a/logs/HEAD").any());
+        assert!(!c("modules/a/index.lock").any());
         let rebase = c("rebase-merge/done");
         assert!(rebase.refs && rebase.worktree);
     }

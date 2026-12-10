@@ -48,6 +48,8 @@ export type {
   ResetMode,
   Resolution,
 } from "../bindings";
+export type Submodule = B.Submodule_Serialize;
+export type SubmoduleChange = B.SubmoduleChange_Serialize;
 export type Worktree = B.Worktree_Serialize;
 export type Profile = B.Profile_Serialize;
 export type RepoProfile = B.RepoProfile_Serialize;

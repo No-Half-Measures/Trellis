@@ -311,9 +311,16 @@ and `TerminalPanel` renders it with `xterm.js` in a dock below the graph.
 
 ## Submodules, worktrees, LFS
 
-- **Submodules:** listed from `.gitmodules` + `git submodule status`.
-  Supports init/update/sync, opening a submodule in a new tab, and a
-  "submodule moved" diff row.
+- **Submodules:** URLs come from `.gitmodules`, recorded commits from the
+  index, and the checked-out commit from opening the folder with gix. Only
+  paths the index has as submodules are listed. Supports add, update, sync,
+  remove and opening in a tab, and diffs show which commits it moved between.
+  - A submodule with only uncommitted changes inside is marked in the sidebar
+    but not listed as a change, because this repository cannot stage it.
+  - Git can neither discard nor stash a moved submodule, so "Reset" checks out
+    the recorded commit with `git submodule update` instead.
+  - These actions are not in the undo log. Removing is refused while a tab has
+    the submodule open or it has local changes.
 - **Worktrees:** `git worktree list --porcelain`. Supports add, remove,
   lock, prune, open in a tab, and a worktree badge on its branch. Checking out
   a branch that another worktree has opens that worktree instead. Adding and

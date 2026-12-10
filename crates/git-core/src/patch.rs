@@ -37,7 +37,17 @@ pub struct WorkingDiff {
     pub too_large: bool,
     /// The file is untracked (shown as all-added).
     pub untracked: bool,
+    /// Set for a submodule, which is staged as a whole.
+    pub submodule: Option<SubmoduleChange>,
     pub hunks: Vec<Hunk>,
+}
+
+/// The commits a submodule moved between; `None` where it does not exist.
+#[derive(Debug, Clone, Serialize, specta::Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SubmoduleChange {
+    pub old: Option<String>,
+    pub new: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
@@ -116,6 +126,8 @@ fn diff_args(side: DiffSide, path: &str, old_path: Option<&str>) -> Vec<OsString
         "--src-prefix=a/",
         "--dst-prefix=b/",
         "-U3",
+        "--submodule=short",
+        "--ignore-submodules=dirty",
     ]
     .map(OsString::from)
     .to_vec();
@@ -190,16 +202,44 @@ pub(crate) fn working_diff(
     let parsed = parse(&raw);
     let line_count: usize = parsed.hunks.iter().map(|h| h.lines.len()).sum();
     let too_large = line_count > MAX_DIFF_LINES;
+    let submodule = submodule_change(&parsed);
     Ok(WorkingDiff {
         diff_id: diff_id(&raw),
         binary: parsed.binary,
         too_large,
         untracked,
-        hunks: if too_large {
+        hunks: if too_large || submodule.is_some() {
             Vec::new()
         } else {
             display_hunks(&parsed)
         },
+        submodule,
+    })
+}
+
+/// Recognizes a diff whose only content is `Subproject commit` lines of a
+/// submodule (mode 160000).
+fn submodule_change(diff: &RawDiff) -> Option<SubmoduleChange> {
+    let is_link = diff.header.iter().any(|l| {
+        let l = l.trim_ascii_end();
+        (l.starts_with(b"index ") || l.starts_with(b"new file") || l.starts_with(b"deleted file"))
+            && l.ends_with(b" 160000")
+    });
+    let [hunk] = diff.hunks.as_slice() else {
+        return None;
+    };
+    let commit = |sign: &str| {
+        hunk.lines.iter().find_map(|l| {
+            let line = std::str::from_utf8(l).ok()?;
+            let oid = line
+                .strip_prefix(sign)?
+                .strip_prefix("Subproject commit ")?;
+            Some(oid.trim_end().to_owned())
+        })
+    };
+    is_link.then(|| SubmoduleChange {
+        old: commit("-"),
+        new: commit("+"),
     })
 }
 

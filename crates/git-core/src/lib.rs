@@ -19,6 +19,7 @@ mod repo;
 mod sequence;
 mod session;
 mod status;
+mod submodule;
 mod undo;
 mod watcher;
 mod worktree;
@@ -36,13 +37,16 @@ pub use history::{GraphEdge, GraphOptions, GraphRow, GraphSummary, RefKind, RefL
 pub use identity::{Identity, Signing, SigningFormat};
 pub use log::{Blame, BlameCommit, BlameLine, FileHistoryEntry};
 pub use ops::{clone_repo, init_repo};
-pub use patch::{DiffLine, DiffSide, Hunk, HunkSelection, LineAction, LineKind, WorkingDiff};
+pub use patch::{
+    DiffLine, DiffSide, Hunk, HunkSelection, LineAction, LineKind, SubmoduleChange, WorkingDiff,
+};
 pub use refs::{BranchRef, RefList, StashRef, Upstream};
 pub use remote::{PullMode, PushOptions, Remote};
 pub use repo::{HeadInfo, RepoSummary, open_repo};
 pub use sequence::{MergeMode, OpControl, OpKind, OpOutcome, OpState, ResetMode};
 pub use session::Session;
 pub use status::{FileStatus, StatusFile, WorkingStatus};
+pub use submodule::{Submodule, SubmoduleState};
 pub use undo::{UndoEntry, UndoState};
 pub use watcher::{RepoChange, RepoWatcher};
 pub use worktree::{CommitOptions, CommitResult, StashAction, StashOptions};

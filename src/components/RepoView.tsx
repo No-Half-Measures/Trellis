@@ -25,6 +25,9 @@ import {
   refPaletteItems,
   remoteMenu,
   remoteName,
+  submoduleMenu,
+  submodulePath,
+  updateSubmodules,
   worktreeMenu,
   type ActionContext,
 } from "../lib/repoActions";
@@ -50,6 +53,7 @@ import type {
   StashAction,
   StashRef,
   StatusFile,
+  Submodule,
   UndoState,
   WorkingStatus,
   Worktree,
@@ -153,6 +157,11 @@ export function RepoView({ ref, repo, active, onOpen }: Props) {
   const status = useAsync<WorkingStatus>(
     `${id}:${workTick}`,
     () => commands.status(id),
+    String(id),
+  );
+  const submodules = useAsync<Submodule[]>(
+    `${id}:${reload}:${workTick}`,
+    () => commands.submodules(id),
     String(id),
   );
   const op = useAsync<OpState | null>(
@@ -304,9 +313,16 @@ export function RepoView({ ref, repo, active, onOpen }: Props) {
     runNetwork,
     remotes: remotes.data ?? [],
     worktrees: worktrees.data ?? [],
+    submodules: submodules.data ?? [],
+    root: repo.path,
     openPath: onOpen,
     openDialog: setDialog,
     onOutcome,
+  };
+
+  const resetSubmodule = (path: string) => {
+    const submodule = submodules.data?.find((s) => s.path === path);
+    if (submodule) void updateSubmodules(actions, [submodule]);
   };
 
   const onDrop = (item: DragItem, target: DropTarget, x: number, y: number) => {
@@ -484,6 +500,7 @@ export function RepoView({ ref, repo, active, onOpen }: Props) {
     run: () => setOptions({ ...options, [key]: !options[key] }),
   });
   const opKind = op.data?.kind;
+  const discardable = status.data?.unstaged.filter((f) => !f.submodule) ?? [];
   const repoCommands = {
     "repo.undo": write(undo.data?.undo, () => void step(false)),
     "repo.redo": write(undo.data?.redo, () => void step(true)),
@@ -507,6 +524,11 @@ export function RepoView({ ref, repo, active, onOpen }: Props) {
       () => headBranch && setDialog({ kind: "push", branch: headBranch.name }),
     ),
     "repo.addRemote": write(true, () => setDialog({ kind: "addRemote" })),
+    "submodule.add": write(true, () => setDialog({ kind: "addSubmodule" })),
+    "submodule.update": write(
+      submodules.data?.length,
+      () => submodules.data && void updateSubmodules(actions, submodules.data),
+    ),
     "changes.show": { run: selectWip },
     "changes.stageAll": write(
       status.data?.unstaged.length,
@@ -517,10 +539,8 @@ export function RepoView({ ref, repo, active, onOpen }: Props) {
       () => void run("Unstaging", () => commands.unstageFiles(id, [])),
     ),
     "changes.discardAll": write(
-      status.data?.unstaged.length,
-      () =>
-        status.data &&
-        void run("Discarding", () => commands.discardFiles(id, status.data!.unstaged)),
+      discardable.length,
+      () => void run("Discarding", () => commands.discardFiles(id, discardable)),
     ),
     "changes.stash": write(
       changes > 0,
@@ -628,21 +648,29 @@ export function RepoView({ ref, repo, active, onOpen }: Props) {
       ...unstaged.flatMap((f) => [
         open(f, "unstaged"),
         item(f, "Stage", stage(f)),
-        item(f, "Discard", () => void run("Discarding", () => commands.discardFiles(id, [f]))),
-        item(
-          f,
-          "Stash",
-          () =>
-            void run(
-              "Stashing",
-              () =>
-                commands.stashPush(id, {
-                  paths: [f.path],
-                  includeUntracked: f.status === "untracked",
-                }),
-              { refs: true },
-            ),
-        ),
+        ...(f.submodule
+          ? []
+          : [
+              item(
+                f,
+                "Discard",
+                () => void run("Discarding", () => commands.discardFiles(id, [f])),
+              ),
+              item(
+                f,
+                "Stash",
+                () =>
+                  void run(
+                    "Stashing",
+                    () =>
+                      commands.stashPush(id, {
+                        paths: [f.path],
+                        includeUntracked: f.status === "untracked",
+                      }),
+                    { refs: true },
+                  ),
+              ),
+            ]),
         ...(f.status === "untracked"
           ? [
               item(
@@ -883,6 +911,13 @@ export function RepoView({ ref, repo, active, onOpen }: Props) {
           onWorktreeMenu={(w, x, y) => setMenu({ x, y, items: worktreeMenu(actions, w) })}
           onOpenWorktree={(w) => onOpen(w.path)}
           onAddWorktree={repoCommands["branch.worktree"].run}
+          submodules={submodules.data ?? []}
+          dirtySubmodules={status.data?.dirtySubmodules ?? []}
+          onSubmoduleMenu={(s, x, y) => setMenu({ x, y, items: submoduleMenu(actions, s) })}
+          onOpenSubmodule={(s) =>
+            s.head ? onOpen(submodulePath(actions, s)) : void updateSubmodules(actions, [s])
+          }
+          onAddSubmodule={repoCommands["submodule.add"].run}
           onDrop={onDrop}
           onCheckout={(section, ref) =>
             void checkout(
@@ -1001,6 +1036,7 @@ export function RepoView({ ref, repo, active, onOpen }: Props) {
               status={status.data}
               busy={busy !== null}
               run={run}
+              onResetSubmodule={resetSubmodule}
               open={workFile}
               onOpen={setWorkFile}
               onCommitted={(oid) => {

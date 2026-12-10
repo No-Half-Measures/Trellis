@@ -15,6 +15,7 @@ export type DialogSpec =
   | { kind: "push"; branch: string; remote?: string }
   /** Checks out `branch`, or a new branch at `start` (no branch if its name is left empty). */
   | { kind: "addWorktree"; branch: string | null; start: string; label: string; name: string }
+  | { kind: "addSubmodule" }
   | { kind: "addRemote" }
   | { kind: "editRemote"; remote: Remote }
   | { kind: "renameRemote"; name: string };
@@ -42,7 +43,7 @@ const initialName = (spec: DialogSpec) => {
 };
 
 export function RepoDialog({ ctx, spec, onClose }: Props) {
-  const { sessionId: id, run, onOutcome } = ctx;
+  const { sessionId: id, run, runNetwork, onOutcome } = ctx;
   const [name, setName] = useState(() => initialName(spec));
   const [url, setUrl] = useState(spec.kind === "editRemote" ? (spec.remote.fetchUrl ?? "") : "");
   const [remote, setRemote] = useState(
@@ -57,7 +58,7 @@ export function RepoDialog({ ctx, spec, onClose }: Props) {
   const [parent, setParent] = useState(() =>
     (ctx.worktrees.find((w) => w.main)?.path ?? "").replace(/[/\\][^/\\]*$/, ""),
   );
-  /** The new worktree's folder name, once the user has changed the suggested one. */
+  /** The new worktree's or submodule's folder, once the user has changed the suggested one. */
   const [folder, setFolder] = useState<string | null>(null);
   const [openAfter, setOpenAfter] = useState(true);
   const suggested = [
@@ -67,6 +68,7 @@ export function RepoDialog({ ctx, spec, onClose }: Props) {
       "-",
     ),
   ].join("-");
+  const repoFolder = folderName(url.trim()).replace(/[.]git$/, "");
   const [message, setMessage] = useState("");
   const [checkout, setCheckout] = useState(true);
   const [reset, setReset] = useState<ResetMode>("mixed");
@@ -157,6 +159,15 @@ export function RepoDialog({ ctx, spec, onClose }: Props) {
         if (ok !== undefined && openAfter) ctx.openPath(path);
         break;
       }
+      case "addSubmodule": {
+        const path = (folder ?? repoFolder).trim();
+        ok = await runNetwork(
+          "Adding submodule",
+          (op, progress) => commands.addSubmodule(id, op, url.trim(), path, progress),
+          { success: () => `Added ${path}. Commit to record it.` },
+        );
+        break;
+      }
       case "addRemote":
         ok = await run("Adding remote", () => commands.addRemote(id, n, url.trim()), {
           refs: true,
@@ -188,7 +199,7 @@ export function RepoDialog({ ctx, spec, onClose }: Props) {
     <label className="field">
       URL
       <input
-        autoFocus={spec.kind === "editRemote"}
+        autoFocus={spec.kind === "editRemote" || spec.kind === "addSubmodule"}
         value={url}
         onChange={(e) => setUrl(e.currentTarget.value)}
         placeholder="https://github.com/owner/repo.git"
@@ -431,6 +442,25 @@ export function RepoDialog({ ctx, spec, onClose }: Props) {
               onChange={(e) => setOpenAfter(e.currentTarget.checked)}
             />
             Open in a new tab
+          </label>
+        </>
+      );
+      break;
+    case "addSubmodule":
+      title = "Add submodule";
+      action = "Add";
+      valid = url.trim() !== "" && (folder ?? repoFolder).trim() !== "";
+      body = (
+        <>
+          <p className="muted">Another repository, kept at a fixed commit inside this one.</p>
+          {urlField}
+          <label className="field">
+            Folder in this repository
+            <input
+              value={folder ?? repoFolder}
+              onChange={(e) => setFolder(e.currentTarget.value)}
+              spellCheck={false}
+            />
           </label>
         </>
       );

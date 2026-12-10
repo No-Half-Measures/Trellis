@@ -9,8 +9,8 @@ import { Compartment, EditorState, Extension } from "@codemirror/state";
 import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
 import { EditorView, lineNumbers } from "@codemirror/view";
 import { useEffect, useRef } from "react";
-import { formatSize } from "../lib/format";
-import type { BlobContent, FileDiff } from "../lib/types";
+import { formatSize, shortOid } from "../lib/format";
+import type { BlobContent, FileDiff, SubmoduleChange } from "../lib/types";
 
 export type DiffLayout = "split" | "unified";
 
@@ -66,6 +66,10 @@ export function DiffView({
   layout: DiffLayout;
 }) {
   const { old, new: next } = diff;
+  if (old.kind === "submodule" || next.kind === "submodule") {
+    const oid = (b: BlobContent) => (b.kind === "submodule" ? b.oid : null);
+    return <SubmoduleMove old={oid(old)} new={oid(next)} />;
+  }
   if (isTextual(old) && isTextual(next)) {
     return <TextDiff oldText={textOf(old)} newText={textOf(next)} path={path} layout={layout} />;
   }
@@ -80,6 +84,23 @@ export function DiffView({
   return (
     <div className="placeholder">
       Binary file not shown. <BlobSize blob={old} /> → <BlobSize blob={next} />
+    </div>
+  );
+}
+
+export function SubmoduleMove({ old, new: next }: SubmoduleChange) {
+  const commit = (oid: string) => <code title={oid}>{shortOid(oid)}</code>;
+  return (
+    <div className="placeholder">
+      {old && next ? (
+        <>
+          Submodule moved from {commit(old)} to {commit(next)}
+        </>
+      ) : next ? (
+        <>Submodule added at {commit(next)}</>
+      ) : (
+        old && <>Submodule removed (was at {commit(old)})</>
+      )}
     </div>
   );
 }
@@ -179,6 +200,12 @@ export function BlobView({ blob, path }: { blob: BlobContent; path: string }) {
       return (
         <div className="image-diff">
           <ImageSide label="File" blob={blob} />
+        </div>
+      );
+    case "submodule":
+      return (
+        <div className="placeholder">
+          Submodule at <code title={blob.oid}>{shortOid(blob.oid)}</code>
         </div>
       );
     case "missing":

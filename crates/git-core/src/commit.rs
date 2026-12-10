@@ -70,6 +70,10 @@ pub struct FileChange {
 pub enum BlobContent {
     /// The file does not exist on this side.
     Missing,
+    /// A submodule, recorded at commit `oid`.
+    Submodule {
+        oid: String,
+    },
     Text {
         text: String,
     },
@@ -312,6 +316,11 @@ fn blob_at(src: &BlobSource<'_>, commit: &gix::Commit<'_>, path: &str) -> Result
     let Some(entry) = tree.lookup_entry_by_path(path).map_err(Error::gix)? else {
         return Ok(BlobContent::Missing);
     };
+    if entry.mode().is_commit() {
+        return Ok(BlobContent::Submodule {
+            oid: entry.object_id().to_string(),
+        });
+    }
     if !entry.mode().is_blob_or_symlink() {
         return Ok(BlobContent::Missing);
     }

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { dropHandlers, startDrag, type DragItem, type DropTarget } from "../lib/dnd";
+import { shortOid } from "../lib/format";
 import { folderName, remoteName, splitRemoteRef, type RefSection } from "../lib/repoActions";
 import type {
   BranchRef,
@@ -8,6 +9,7 @@ import type {
   Remote,
   StashAction,
   StashRef,
+  Submodule,
   Worktree,
 } from "../lib/types";
 
@@ -29,10 +31,24 @@ interface Props {
   onWorktreeMenu: (worktree: Worktree, x: number, y: number) => void;
   onOpenWorktree: (worktree: Worktree) => void;
   onAddWorktree: () => void;
+  submodules: Submodule[];
+  /** Paths of submodules with uncommitted changes. */
+  dirtySubmodules: string[];
+  onSubmoduleMenu: (submodule: Submodule, x: number, y: number) => void;
+  /** Double-click: open the submodule, or clone it. */
+  onOpenSubmodule: (submodule: Submodule) => void;
+  onAddSubmodule: () => void;
   /** A branch or commit was dropped on a local branch or a remote. */
   onDrop: (item: DragItem, target: DropTarget, x: number, y: number) => void;
   busy: boolean;
 }
+
+const SUBMODULE_STATE = {
+  uninitialized: "not cloned",
+  upToDate: "",
+  moved: "moved",
+  conflicted: "conflict",
+} as const;
 
 interface TreeNode {
   name: string;
@@ -295,6 +311,52 @@ Tracking ${r.upstream.name}${r.upstream.gone ? " (gone)" : ""}`
               </span>
             </div>
           )),
+        )}
+        {section(
+          "submodules",
+          "Submodules",
+          props.submodules.length,
+          props.submodules
+            .filter((s) => s.path.toLowerCase().includes(f))
+            .map((s) => {
+              const dirty = props.dirtySubmodules.includes(s.path);
+              return (
+                <div
+                  key={s.path}
+                  className="tree-item"
+                  style={{ paddingLeft: 20 }}
+                  onDoubleClick={() => !busy && props.onOpenSubmodule(s)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    props.onSubmoduleMenu(s, e.clientX, e.clientY);
+                  }}
+                  title={[
+                    s.path,
+                    s.url,
+                    `Recorded commit ${shortOid(s.recorded)}`,
+                    s.state === "moved" && s.head && `Checked out ${shortOid(s.head)}`,
+                    dirty && "Has uncommitted changes",
+                  ]
+                    .filter(Boolean)
+                    .join("\n")}
+                >
+                  <span className="tree-name">{s.path}</span>
+                  <span className="tracking muted">
+                    {[SUBMODULE_STATE[s.state], dirty && "changes"].filter(Boolean).join(", ") ||
+                      shortOid(s.recorded)}
+                  </span>
+                </div>
+              );
+            }),
+          <button
+            className="side-add"
+            title="Add submodule"
+            aria-label="Add submodule"
+            disabled={busy}
+            onClick={props.onAddSubmodule}
+          >
+            +
+          </button>,
         )}
         {section(
           "worktrees",

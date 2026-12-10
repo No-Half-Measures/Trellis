@@ -37,6 +37,8 @@ interface Props {
   status: WorkingStatus;
   busy: boolean;
   run: Run;
+  /** Checks out the commit recorded for a submodule; git cannot discard or stash the move. */
+  onResetSubmodule: (path: string) => void;
   open: WorkingFile | null;
   onOpen: (file: WorkingFile) => void;
   onCommitted: (oid: string) => void;
@@ -46,7 +48,7 @@ interface Props {
 export const ignorePattern = (path: string) => "/" + path.replace(/[*?[\]\\]/g, "\\$&");
 
 export function WorkingPanel(props: Props) {
-  const { ref, sessionId, status, busy, run, open, onOpen, onCommitted } = props;
+  const { ref, sessionId, status, busy, run, onResetSubmodule, open, onOpen, onCommitted } = props;
   const [summary, setSummary] = useState("");
   const [body, setBody] = useState("");
   const [amend, setAmend] = useState(false);
@@ -55,6 +57,7 @@ export function WorkingPanel(props: Props) {
   const [loaded, setLoaded] = useState<string | null>(null);
 
   const { staged, unstaged, conflicted } = status;
+  const discardable = unstaged.filter((f) => !f.submodule);
   const message = body.trim() ? `${summary.trim()}\n\n${body.trimEnd()}` : summary.trim();
   const longLines = body.split("\n").filter((l) => l.length > BODY_WIDTH).length;
   const canCommit =
@@ -165,8 +168,8 @@ export function WorkingPanel(props: Props) {
             Unstaged ({unstaged.length})
             <span className="title-actions">
               <button
-                disabled={busy || unstaged.length === 0}
-                onClick={() => void discard(unstaged)}
+                disabled={busy || discardable.length === 0}
+                onClick={() => void discard(discardable)}
               >
                 Discard all
               </button>
@@ -193,26 +196,38 @@ export function WorkingPanel(props: Props) {
                       Ignore
                     </button>
                   )}
-                  <button
-                    disabled={busy}
-                    title="Stash this file"
-                    onClick={() =>
-                      run(
-                        "Stashing",
-                        () =>
-                          commands.stashPush(sessionId, {
-                            paths: [f.path],
-                            includeUntracked: f.status === "untracked",
-                          }),
-                        { refs: true },
-                      )
-                    }
-                  >
-                    Stash
-                  </button>
-                  <button disabled={busy} onClick={() => void discard([f])}>
-                    Discard
-                  </button>
+                  {f.submodule ? (
+                    <button
+                      disabled={busy}
+                      title="Check out the recorded commit"
+                      onClick={() => onResetSubmodule(f.path)}
+                    >
+                      Reset
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        disabled={busy}
+                        title="Stash this file"
+                        onClick={() =>
+                          run(
+                            "Stashing",
+                            () =>
+                              commands.stashPush(sessionId, {
+                                paths: [f.path],
+                                includeUntracked: f.status === "untracked",
+                              }),
+                            { refs: true },
+                          )
+                        }
+                      >
+                        Stash
+                      </button>
+                      <button disabled={busy} onClick={() => void discard([f])}>
+                        Discard
+                      </button>
+                    </>
+                  )}
                   <button disabled={busy} onClick={() => stage([f.path])}>
                     Stage
                   </button>

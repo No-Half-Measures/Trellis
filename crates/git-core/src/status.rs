@@ -19,6 +19,9 @@ pub struct WorkingStatus {
     pub unstaged: Vec<StatusFile>,
     /// Paths with unresolved merge conflicts.
     pub conflicted: Vec<StatusFile>,
+    /// Submodules with uncommitted changes inside them, which this repository
+    /// cannot stage.
+    pub dirty_submodules: Vec<String>,
 }
 
 impl WorkingStatus {
@@ -34,6 +37,7 @@ pub struct StatusFile {
     /// Source path of a rename or copy.
     pub old_path: Option<String>,
     pub status: FileStatus,
+    pub submodule: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
@@ -107,25 +111,29 @@ fn parse_status(text: &str) -> WorkingStatus {
             // 1 XY sub mH mI mW hH hI path
             "1" => {
                 let f: Vec<&str> = rest.splitn(8, ' ').collect();
-                if let [xy, .., path] = f.as_slice() {
-                    push_changes(&mut st, xy.as_bytes(), path, None);
+                if let [xy, sub, .., path] = f.as_slice() {
+                    push_changes(&mut st, xy.as_bytes(), sub, path, None);
                 }
             }
             // 2 XY sub mH mI mW hH hI Xscore path NUL origPath
             "2" => {
                 let f: Vec<&str> = rest.splitn(9, ' ').collect();
                 let orig = records.next();
-                if let [xy, .., path] = f.as_slice() {
-                    push_changes(&mut st, xy.as_bytes(), path, orig);
+                if let [xy, sub, .., path] = f.as_slice() {
+                    push_changes(&mut st, xy.as_bytes(), sub, path, orig);
                 }
             }
             // u XY sub m1 m2 m3 mW h1 h2 h3 path
             "u" => {
-                if let Some(path) = rest.splitn(10, ' ').nth(9) {
+                let f: Vec<&str> = rest.splitn(10, ' ').collect();
+                if let [_, sub, .., path] = f.as_slice()
+                    && f.len() == 10
+                {
                     st.conflicted.push(StatusFile {
-                        path: path.to_owned(),
+                        path: (*path).to_owned(),
                         old_path: None,
                         status: FileStatus::Conflicted,
+                        submodule: sub.starts_with('S'),
                     });
                 }
             }
@@ -133,6 +141,7 @@ fn parse_status(text: &str) -> WorkingStatus {
                 path: rest.to_owned(),
                 old_path: None,
                 status: FileStatus::Untracked,
+                submodule: false,
             }),
             _ => {}
         }
@@ -140,19 +149,29 @@ fn parse_status(text: &str) -> WorkingStatus {
     st
 }
 
-fn push_changes(st: &mut WorkingStatus, xy: &[u8], path: &str, orig: Option<&str>) {
+/// `sub` is `N...`, or `S<c><m><u>` for a submodule with another commit
+/// checked out, modified files or untracked files.
+fn push_changes(st: &mut WorkingStatus, xy: &[u8], sub: &str, path: &str, orig: Option<&str>) {
+    let submodule = sub.starts_with('S');
+    if submodule && (sub.contains('M') || sub.contains('U')) {
+        st.dirty_submodules.push(path.to_owned());
+    }
     if let Some(status) = xy.first().copied().and_then(file_status) {
         st.staged.push(StatusFile {
             path: path.to_owned(),
             old_path: orig.map(str::to_owned),
             status,
+            submodule,
         });
     }
-    if let Some(status) = xy.get(1).copied().and_then(file_status) {
+    if let Some(status) = xy.get(1).copied().and_then(file_status)
+        && !(submodule && status == FileStatus::Modified && !sub.contains('C'))
+    {
         st.unstaged.push(StatusFile {
             path: path.to_owned(),
             old_path: None,
             status,
+            submodule,
         });
     }
 }
@@ -195,6 +214,23 @@ mod tests {
         );
         assert_eq!(st.unstaged[1].status, FileStatus::Deleted);
         assert_eq!(paths(&st.conflicted), ["conflict.txt"]);
+    }
+
+    #[test]
+    fn separates_moved_and_dirty_submodules() {
+        let st = parse_status(
+            &[
+                "1 .M SC.. 160000 160000 160000 aaa bbb moved",
+                "1 .M S.MU 160000 160000 160000 aaa bbb dirty",
+                "1 AM SCM. 000000 160000 160000 aaa bbb both",
+            ]
+            .join("\0"),
+        );
+        let paths = |v: &[StatusFile]| v.iter().map(|f| f.path.clone()).collect::<Vec<_>>();
+        assert_eq!(paths(&st.unstaged), ["moved", "both"]);
+        assert_eq!(paths(&st.staged), ["both"]);
+        assert!(st.unstaged.iter().all(|f| f.submodule));
+        assert_eq!(st.dirty_submodules, ["dirty", "both"]);
     }
 
     #[test]

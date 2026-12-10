@@ -87,6 +87,11 @@ export const commands = {
 	removeWorktree: (sessionId: number, path: string, force: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_worktree", { sessionId, path, force }, options),
 	lockWorktree: (sessionId: number, path: string, locked: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("lock_worktree", { sessionId, path, locked }, options),
 	pruneWorktrees: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("prune_worktrees", { sessionId }, options),
+	submodules: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<Submodule_Serialize[]>("submodules", { sessionId }, options),
+	updateSubmodules: (sessionId: number, opId: number, paths: string[], latest: boolean, onProgress: Channel<Progress_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<string>("update_submodules", { sessionId, opId, paths, latest, onProgress }, options),
+	addSubmodule: (sessionId: number, opId: number, url: string, path: string, onProgress: Channel<Progress_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<string>("add_submodule", { sessionId, opId, url, path, onProgress }, options),
+	syncSubmodule: (sessionId: number, path: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("sync_submodule", { sessionId, path }, options),
+	removeSubmodule: (sessionId: number, path: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_submodule", { sessionId, path }, options),
 	fetch: (sessionId: number, opId: number, remote: string | null, background: boolean, onProgress: Channel<Progress_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<string>("fetch", { sessionId, opId, remote, background, onProgress }, options),
 	pull: (sessionId: number, opId: number, mode: PullMode, onProgress: Channel<Progress_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<OpOutcome>("pull", { sessionId, opId, mode, onProgress }, options),
 	push: (sessionId: number, opId: number, options: PushOptions_Deserialize, onProgress: Channel<Progress_Deserialize>, _options?: InvokeOptions) => __TAURI_INVOKE<string>("push", { sessionId, opId, options, onProgress }, _options),
@@ -129,7 +134,9 @@ export type BlameLine = {
 
 export type BlobContent = 
 /**  The file does not exist on this side. */
-{ kind: "missing" } | { kind: "text"; text: string } | { kind: "image"; dataUrl: string; size: number } | { kind: "binary"; size: number } | { kind: "tooLarge"; size: number };
+{ kind: "missing" } | 
+/**  A submodule, recorded at commit `oid`. */
+{ kind: "submodule"; oid: string } | { kind: "text"; text: string } | { kind: "image"; dataUrl: string; size: number } | { kind: "binary"; size: number } | { kind: "tooLarge"; size: number };
 
 export type BranchRef = BranchRef_Serialize | BranchRef_Deserialize;
 
@@ -846,6 +853,7 @@ export type StatusFile_Deserialize = {
 	/**  Source path of a rename or copy. */
 	oldPath?: string | null,
 	status: FileStatus,
+	submodule: boolean,
 };
 
 export type StatusFile_Serialize = {
@@ -853,6 +861,52 @@ export type StatusFile_Serialize = {
 	/**  Source path of a rename or copy. */
 	oldPath: string | null,
 	status: FileStatus,
+	submodule: boolean,
+};
+
+export type Submodule = Submodule_Serialize | Submodule_Deserialize;
+
+/**  The commits a submodule moved between; `None` where it does not exist. */
+export type SubmoduleChange = SubmoduleChange_Serialize | SubmoduleChange_Deserialize;
+
+/**  The commits a submodule moved between; `None` where it does not exist. */
+export type SubmoduleChange_Deserialize = {
+	old?: string | null,
+	new?: string | null,
+};
+
+/**  The commits a submodule moved between; `None` where it does not exist. */
+export type SubmoduleChange_Serialize = {
+	old: string | null,
+	new: string | null,
+};
+
+export type SubmoduleState = 
+/**  Not cloned yet. */
+"uninitialized" | "upToDate" | 
+/**  Another commit than the recorded one is checked out. */
+"moved" | "conflicted";
+
+export type Submodule_Deserialize = {
+	/**  Path relative to the repository root, with `/` separators. */
+	path: string,
+	url?: string | null,
+	/**  The commit the index records. */
+	recorded: string,
+	/**  The commit checked out in its folder. */
+	head?: string | null,
+	state: SubmoduleState,
+};
+
+export type Submodule_Serialize = {
+	/**  Path relative to the repository root, with `/` separators. */
+	path: string,
+	url: string | null,
+	/**  The commit the index records. */
+	recorded: string,
+	/**  The commit checked out in its folder. */
+	head: string | null,
+	state: SubmoduleState,
 };
 
 export type TerminalEvent = 
@@ -904,6 +958,8 @@ export type WorkingDiff_Deserialize = {
 	tooLarge: boolean,
 	/**  The file is untracked (shown as all-added). */
 	untracked: boolean,
+	/**  Set for a submodule, which is staged as a whole. */
+	submodule?: SubmoduleChange_Deserialize | null,
 	hunks: Hunk_Deserialize[],
 };
 
@@ -915,6 +971,8 @@ export type WorkingDiff_Serialize = {
 	tooLarge: boolean,
 	/**  The file is untracked (shown as all-added). */
 	untracked: boolean,
+	/**  Set for a submodule, which is staged as a whole. */
+	submodule: SubmoduleChange_Serialize | null,
 	hunks: Hunk_Serialize[],
 };
 
@@ -932,6 +990,11 @@ export type WorkingStatus_Deserialize = {
 	unstaged: StatusFile_Deserialize[],
 	/**  Paths with unresolved merge conflicts. */
 	conflicted: StatusFile_Deserialize[],
+	/**
+	 *  Submodules with uncommitted changes inside them, which this repository
+	 *  cannot stage.
+	 */
+	dirtySubmodules: string[],
 };
 
 export type WorkingStatus_Serialize = {
@@ -946,6 +1009,11 @@ export type WorkingStatus_Serialize = {
 	unstaged: StatusFile_Serialize[],
 	/**  Paths with unresolved merge conflicts. */
 	conflicted: StatusFile_Serialize[],
+	/**
+	 *  Submodules with uncommitted changes inside them, which this repository
+	 *  cannot stage.
+	 */
+	dirtySubmodules: string[],
 };
 
 export type Worktree = Worktree_Serialize | Worktree_Deserialize;

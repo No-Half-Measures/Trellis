@@ -15,6 +15,7 @@ use crate::remote::{self, PullMode, PushOptions, Remote};
 use crate::repo::{self, RepoSummary};
 use crate::sequence::{self, MergeMode, OpControl, OpOutcome, OpState, ResetMode};
 use crate::status::{self, StatusFile, WorkingStatus};
+use crate::submodule::{self, Submodule};
 use crate::undo::{self, Move, Scope, State, UndoState};
 use crate::watcher::{RepoChange, RepoWatcher};
 use crate::worktree::{self, CommitOptions, CommitResult, StashAction, StashOptions};
@@ -514,6 +515,39 @@ impl Session {
 
     pub fn prune_worktrees(&self) -> Result<()> {
         self.write(|| worktrees::prune(&self.git, &self.dir))
+    }
+
+    pub fn submodules(&self) -> Result<Vec<Submodule>> {
+        submodule::list(&self.git, &self.dir)
+    }
+
+    /// See [`submodule::update`].
+    pub fn update_submodules(
+        &self,
+        paths: &[String],
+        latest: bool,
+        cancel: &Cancel,
+        on_progress: impl FnMut(Progress),
+    ) -> Result<String> {
+        self.write(|| submodule::update(&self.git, &self.dir, paths, latest, cancel, on_progress))
+    }
+
+    pub fn add_submodule(
+        &self,
+        url: &str,
+        path: &str,
+        cancel: &Cancel,
+        on_progress: impl FnMut(Progress),
+    ) -> Result<String> {
+        self.write(|| submodule::add(&self.git, &self.dir, url, path, cancel, on_progress))
+    }
+
+    pub fn sync_submodule(&self, path: &str) -> Result<()> {
+        self.write(|| submodule::sync(&self.git, &self.dir, path))
+    }
+
+    pub fn remove_submodule(&self, path: &str) -> Result<()> {
+        self.write(|| submodule::remove(&self.git, &self.dir, path))
     }
 
     // Fetch and push only touch remote-tracking refs and the remote, so they

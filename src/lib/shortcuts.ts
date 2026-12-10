@@ -25,6 +25,8 @@ export const COMMANDS = {
   "repo.push": command("Remote", "Push current branch", "Ctrl+Shift+K"),
   "repo.pushTo": command("Remote", "Push current branch to…"),
   "repo.addRemote": command("Remote", "Add remote…"),
+  "submodule.add": command("Submodule", "Add submodule…"),
+  "submodule.update": command("Submodule", "Update all submodules"),
   "changes.show": command("Changes", "Show uncommitted changes", "Ctrl+Shift+G"),
   "changes.stageAll": command("Changes", "Stage all", "Ctrl+Shift+A"),
   "changes.unstageAll": command("Changes", "Unstage all", "Ctrl+Shift+U"),

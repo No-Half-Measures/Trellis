@@ -53,8 +53,23 @@ pub enum Resolution {
     Delete,
 }
 
-/// The blobs of `path` at stages 1–3 (base, ours, theirs), by stage.
-fn stages(git: &Git, dir: &Path, path: &str) -> Result<[Option<Vec<u8>>; 3]> {
+enum Stage {
+    Blob(Vec<u8>),
+    /// A submodule at this commit, which is in another repository.
+    Submodule(String),
+}
+
+impl Stage {
+    fn text(&self) -> Option<&str> {
+        match self {
+            Stage::Blob(blob) if !blob.contains(&0) => std::str::from_utf8(blob).ok(),
+            _ => None,
+        }
+    }
+}
+
+/// `path` at stages 1–3 (base, ours, theirs), by stage.
+fn stages(git: &Git, dir: &Path, path: &str) -> Result<[Option<Stage>; 3]> {
     let out = git.run(
         dir,
         [
@@ -66,7 +81,7 @@ fn stages(git: &Git, dir: &Path, path: &str) -> Result<[Option<Vec<u8>>; 3]> {
             path,
         ],
     )?;
-    let mut blobs: [Option<Vec<u8>>; 3] = Default::default();
+    let mut stages: [Option<Stage>; 3] = Default::default();
     let mut found = false;
     for entry in out.stdout.split(|&b| b == 0).filter(|e| !e.is_empty()) {
         // `<mode> <oid> <stage>\t<path>`
@@ -75,7 +90,7 @@ fn stages(git: &Git, dir: &Path, path: &str) -> Result<[Option<Vec<u8>>; 3]> {
             continue;
         };
         let mut fields = meta.split(' ');
-        let (Some(_), Some(oid), Some(stage)) = (fields.next(), fields.next(), fields.next())
+        let (Some(mode), Some(oid), Some(stage)) = (fields.next(), fields.next(), fields.next())
         else {
             continue;
         };
@@ -86,7 +101,11 @@ fn stages(git: &Git, dir: &Path, path: &str) -> Result<[Option<Vec<u8>>; 3]> {
             continue;
         };
         if slot < 3 {
-            blobs[slot] = Some(git.run(dir, ["cat-file", "blob", oid])?.stdout);
+            stages[slot] = Some(if mode == "160000" {
+                Stage::Submodule(oid.to_owned())
+            } else {
+                Stage::Blob(git.run(dir, ["cat-file", "blob", oid])?.stdout)
+            });
             found = true;
         }
     }
@@ -94,22 +113,15 @@ fn stages(git: &Git, dir: &Path, path: &str) -> Result<[Option<Vec<u8>>; 3]> {
         // Resolved (or never conflicted) since the UI last looked.
         return Err(Error::Stale);
     }
-    Ok(blobs)
-}
-
-fn text(blob: &[u8]) -> Option<&str> {
-    if blob.contains(&0) {
-        return None;
-    }
-    std::str::from_utf8(blob).ok()
+    Ok(stages)
 }
 
 pub(crate) fn conflict_file(git: &Git, dir: &Path, path: &str) -> Result<ConflictFile> {
     let [base, ours, theirs] = stages(git, dir, path)?;
     let chunks = match (&ours, &theirs) {
         (Some(o), Some(t)) => {
-            let b = base.as_deref().unwrap_or_default();
-            match (text(o), text(b), text(t)) {
+            let b = base.as_ref().map_or(Some(""), Stage::text);
+            match (o.text(), b, t.text()) {
                 (Some(o), Some(b), Some(t)) => Some(merge(git, dir, o, b, t)?),
                 _ => None,
             }
@@ -218,6 +230,16 @@ pub(crate) fn resolve(git: &Git, dir: &Path, path: &str, resolution: &Resolution
         Resolution::Delete => Some(("", false)),
     };
     let lp = "--literal-pathspecs";
+    let chosen = match resolution {
+        Resolution::Ours => &ours,
+        Resolution::Theirs => &theirs,
+        _ => &None,
+    };
+    if let Some(Stage::Submodule(oid)) = chosen {
+        let entry = format!("160000,{oid},{path}");
+        git.run(dir, ["update-index", "--cacheinfo", &entry])?;
+        return Ok(());
+    }
     match side {
         Some((_, false)) => {
             git.run(dir, [lp, "rm", "--quiet", "--", path])?;

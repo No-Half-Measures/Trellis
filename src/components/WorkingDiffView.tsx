@@ -3,6 +3,7 @@ import { MouseEvent, useRef, useState } from "react";
 import { commands } from "../bindings";
 import type { DiffLine, HunkSelection, LineAction, Run, WorkingDiff } from "../lib/types";
 import { useAsync } from "../lib/useAsync";
+import { SubmoduleMove } from "./DiffView";
 import type { WorkingFile } from "./WorkingPanel";
 
 const ROW_H = 20;
@@ -94,19 +95,21 @@ export function WorkingDiffView({ sessionId, file, tick, busy, run, onSide, onCl
   const fileActions =
     side === "unstaged" ? (
       <>
-        <button
-          disabled={busy}
-          onClick={async () => {
-            const untracked = diff?.untracked ?? false;
-            await run("Discarding", () =>
-              commands.discardFiles(sessionId, [
-                { path, oldPath, status: untracked ? "untracked" : "modified" },
-              ]),
-            );
-          }}
-        >
-          Discard file
-        </button>
+        {!diff?.submodule && (
+          <button
+            disabled={busy}
+            onClick={async () => {
+              const untracked = diff?.untracked ?? false;
+              await run("Discarding", () =>
+                commands.discardFiles(sessionId, [
+                  { path, oldPath, status: untracked ? "untracked" : "modified", submodule: false },
+                ]),
+              );
+            }}
+          >
+            Discard file
+          </button>
+        )}
         <button
           disabled={busy}
           onClick={() => run("Staging", () => commands.stageFiles(sessionId, [path]))}
@@ -127,7 +130,8 @@ export function WorkingDiffView({ sessionId, file, tick, busy, run, onSide, onCl
       </button>
     );
 
-  const empty = diff && !diff.binary && !diff.tooLarge && diff.hunks.length === 0;
+  const empty =
+    diff && !diff.submodule && !diff.binary && !diff.tooLarge && diff.hunks.length === 0;
   const lineActions = diff && !diff.untracked;
 
   return (
@@ -182,6 +186,7 @@ export function WorkingDiffView({ sessionId, file, tick, busy, run, onSide, onCl
       <div className="file-body">
         {error && <p className="error">{error}</p>}
         {!diff && !error && <p className="hint">Loading…</p>}
+        {diff?.submodule && <SubmoduleMove {...diff.submodule} />}
         {diff?.binary && (
           <p className="placeholder">Binary file; stage or discard it as a whole.</p>
         )}

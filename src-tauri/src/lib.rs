@@ -13,8 +13,8 @@ use git_core::{
     CommitStats, ConflictFile, DiffSide, FileDiff, FileHistoryEntry, Git, GraphOptions, GraphRow,
     GraphSummary, HunkSelection, LineAction, MergeMode, OpControl, OpOutcome, OpState, Progress,
     PullMode, PushOptions, RefList, Remote, RepoSummary, RepoWatcher, ResetMode, Resolution,
-    Session, StashAction, StashOptions, StatusFile, UndoState, WorkingDiff, WorkingStatus,
-    Worktree, WorktreeTarget,
+    Session, StashAction, StashOptions, StatusFile, Submodule, UndoState, WorkingDiff,
+    WorkingStatus, Worktree, WorktreeTarget,
 };
 use helper::{AskpassPrompt, EditRequest, HelperClosed, HelperEvent, HelperServer};
 use serde::Serialize;
@@ -516,6 +516,36 @@ async fn remove_worktree(
     .await
 }
 
+session_command!(submodules() -> Vec<Submodule>, |s| s.submodules());
+session_command!(sync_submodule(path: String) -> (), |s| s
+    .sync_submodule(&path));
+network_command!(
+    update_submodules(paths: Vec<String>, latest: bool) -> String,
+    quiet: false,
+    |s, c, p| s.update_submodules(&paths, latest, c, p)
+);
+network_command!(
+    add_submodule(url: String, path: String) -> String,
+    quiet: false,
+    |s, c, p| s.add_submodule(&url, &path, c, p)
+);
+
+#[tauri::command]
+#[specta::specta]
+async fn remove_submodule(
+    app: tauri::AppHandle,
+    session_id: u32,
+    path: String,
+) -> Result<(), IpcError> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let session = state.session(session_id)?;
+        state.ensure_not_open(&session.dir().join(&path))?;
+        Ok(session.remove_submodule(&path)?)
+    })
+    .await
+}
+
 session_command!(op_control(action: OpControl) -> OpOutcome, |s| s
     .op_control(action));
 session_command!(conflict_file(path: String) -> ConflictFile, |s| s
@@ -715,6 +745,11 @@ fn specta_builder() -> Builder<tauri::Wry> {
             remove_worktree,
             lock_worktree,
             prune_worktrees,
+            submodules,
+            update_submodules,
+            add_submodule,
+            sync_submodule,
+            remove_submodule,
             fetch,
             pull,
             push,

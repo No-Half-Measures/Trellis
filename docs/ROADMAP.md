@@ -78,7 +78,7 @@ are rough. Each phase ends with a usable build and a tagged pre-release.
 
 - [x] Submodule panel and actions, open in tab
 - [x] Worktree panel and actions
-- LFS detection, track/untrack, locks, pointer-aware diff
+- [x] LFS detection, track/untrack, locks, pointer-aware diff
 
 ## Phase 7 — GitHub & GitLab (3–4 weeks)
 

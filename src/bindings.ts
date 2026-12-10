@@ -87,6 +87,15 @@ export const commands = {
 	removeWorktree: (sessionId: number, path: string, force: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_worktree", { sessionId, path, force }, options),
 	lockWorktree: (sessionId: number, path: string, locked: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("lock_worktree", { sessionId, path, locked }, options),
 	pruneWorktrees: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("prune_worktrees", { sessionId }, options),
+	usesLfs: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("uses_lfs", { sessionId }, options),
+	lfsInfo: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<LfsInfo_Serialize>("lfs_info", { sessionId }, options),
+	lfsInstall: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("lfs_install", { sessionId }, options),
+	lfsTrack: (sessionId: number, pattern: string, lockable: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("lfs_track", { sessionId, pattern, lockable }, options),
+	lfsUntrack: (sessionId: number, pattern: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("lfs_untrack", { sessionId, pattern }, options),
+	lfsPull: (sessionId: number, opId: number, onProgress: Channel<Progress_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<string>("lfs_pull", { sessionId, opId, onProgress }, options),
+	lfsLocks: (sessionId: number, opId: number, onProgress: Channel<Progress_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<LfsLock_Serialize[]>("lfs_locks", { sessionId, opId, onProgress }, options),
+	lfsLock: (sessionId: number, opId: number, path: string, onProgress: Channel<Progress_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<string>("lfs_lock", { sessionId, opId, path, onProgress }, options),
+	lfsUnlock: (sessionId: number, opId: number, id: string, force: boolean, onProgress: Channel<Progress_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<string>("lfs_unlock", { sessionId, opId, id, force, onProgress }, options),
 	submodules: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<Submodule_Serialize[]>("submodules", { sessionId }, options),
 	updateSubmodules: (sessionId: number, opId: number, paths: string[], latest: boolean, onProgress: Channel<Progress_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<string>("update_submodules", { sessionId, opId, paths, latest, onProgress }, options),
 	addSubmodule: (sessionId: number, opId: number, url: string, path: string, onProgress: Channel<Progress_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<string>("add_submodule", { sessionId, opId, url, path, onProgress }, options),
@@ -136,7 +145,9 @@ export type BlobContent =
 /**  The file does not exist on this side. */
 { kind: "missing" } | 
 /**  A submodule, recorded at commit `oid`. */
-{ kind: "submodule"; oid: string } | { kind: "text"; text: string } | { kind: "image"; dataUrl: string; size: number } | { kind: "binary"; size: number } | { kind: "tooLarge"; size: number };
+{ kind: "submodule"; oid: string } | 
+/**  An LFS file whose contents are not downloaded. */
+{ kind: "lfsPointer"; size: number } | { kind: "text"; text: string } | { kind: "image"; dataUrl: string; size: number } | { kind: "binary"; size: number } | { kind: "tooLarge"; size: number };
 
 export type BranchRef = BranchRef_Serialize | BranchRef_Deserialize;
 
@@ -253,7 +264,7 @@ export type ConflictFile_Deserialize = {
 	hasTheirs: boolean,
 	/**
 	 *  The line-level merge, or `None` when a side deleted the file or it is
-	 *  not UTF-8 text; then only a whole-file choice is possible.
+	 *  not UTF-8 text (or is in LFS); then only a whole-file choice is possible.
 	 */
 	chunks?: MergeChunk[] | null,
 };
@@ -269,7 +280,7 @@ export type ConflictFile_Serialize = {
 	hasTheirs: boolean,
 	/**
 	 *  The line-level merge, or `None` when a side deleted the file or it is
-	 *  not UTF-8 text; then only a whole-file choice is possible.
+	 *  not UTF-8 text (or is in LFS); then only a whole-file choice is possible.
 	 */
 	chunks: MergeChunk[] | null,
 };
@@ -544,6 +555,77 @@ export type IpcError_Serialize = {
 	message: string,
 	/**  Git's stderr, when a git subprocess failed. */
 	stderr: string | null,
+};
+
+/**  Sizes of an LFS file's contents; `None` where it is not in LFS. */
+export type LfsChange = LfsChange_Serialize | LfsChange_Deserialize;
+
+/**  Sizes of an LFS file's contents; `None` where it is not in LFS. */
+export type LfsChange_Deserialize = {
+	oldSize?: number | null,
+	newSize?: number | null,
+};
+
+/**  Sizes of an LFS file's contents; `None` where it is not in LFS. */
+export type LfsChange_Serialize = {
+	oldSize: number | null,
+	newSize: number | null,
+};
+
+export type LfsFile = {
+	path: string,
+	size: number,
+	downloaded: boolean,
+};
+
+export type LfsInfo = LfsInfo_Serialize | LfsInfo_Deserialize;
+
+export type LfsInfo_Deserialize = {
+	/**  `None` when Git LFS is not installed; nothing else is known then. */
+	version?: string | null,
+	/**  Git's config has the LFS filter, without which files stay pointers. */
+	configured: boolean,
+	patterns: LfsPattern[],
+	/**  LFS files in HEAD. */
+	files: LfsFile[],
+};
+
+export type LfsInfo_Serialize = {
+	/**  `None` when Git LFS is not installed; nothing else is known then. */
+	version: string | null,
+	/**  Git's config has the LFS filter, without which files stay pointers. */
+	configured: boolean,
+	patterns: LfsPattern[],
+	/**  LFS files in HEAD. */
+	files: LfsFile[],
+};
+
+export type LfsLock = LfsLock_Serialize | LfsLock_Deserialize;
+
+export type LfsLock_Deserialize = {
+	id: string,
+	path: string,
+	owner?: string | null,
+	/**  Held by the signed-in user. */
+	ours: boolean,
+};
+
+export type LfsLock_Serialize = {
+	id: string,
+	path: string,
+	owner: string | null,
+	/**  Held by the signed-in user. */
+	ours: boolean,
+};
+
+export type LfsPattern = {
+	pattern: string,
+	/**
+	 *  The attributes file it is in. Only those in the root file can be
+	 *  untracked from here.
+	 */
+	source: string,
+	lockable: boolean,
 };
 
 /**  What to do with the selected lines. */
@@ -960,6 +1042,11 @@ export type WorkingDiff_Deserialize = {
 	untracked: boolean,
 	/**  Set for a submodule, which is staged as a whole. */
 	submodule?: SubmoduleChange_Deserialize | null,
+	/**
+	 *  Set for an LFS file, which is staged as a whole because git only has
+	 *  its pointer.
+	 */
+	lfs?: LfsChange_Deserialize | null,
 	hunks: Hunk_Deserialize[],
 };
 
@@ -973,6 +1060,11 @@ export type WorkingDiff_Serialize = {
 	untracked: boolean,
 	/**  Set for a submodule, which is staged as a whole. */
 	submodule: SubmoduleChange_Serialize | null,
+	/**
+	 *  Set for an LFS file, which is staged as a whole because git only has
+	 *  its pointer.
+	 */
+	lfs: LfsChange_Serialize | null,
 	hunks: Hunk_Serialize[],
 };
 

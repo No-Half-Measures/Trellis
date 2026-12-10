@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cli::{Git, command_error};
 use crate::error::{Error, Result};
+use crate::lfs::Pointer;
 
 /// Diffs with more lines than this are sent without hunks.
 const MAX_DIFF_LINES: usize = 20_000;
@@ -39,7 +40,20 @@ pub struct WorkingDiff {
     pub untracked: bool,
     /// Set for a submodule, which is staged as a whole.
     pub submodule: Option<SubmoduleChange>,
+    /// Set for an LFS file, which is staged as a whole because git only has
+    /// its pointer.
+    pub lfs: Option<LfsChange>,
     pub hunks: Vec<Hunk>,
+}
+
+/// Sizes of an LFS file's contents; `None` where it is not in LFS.
+#[derive(Debug, Clone, Serialize, specta::Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LfsChange {
+    #[specta(type = Option<i32>)]
+    pub old_size: Option<u64>,
+    #[specta(type = Option<i32>)]
+    pub new_size: Option<u64>,
 }
 
 /// The commits a submodule moved between; `None` where it does not exist.
@@ -203,17 +217,19 @@ pub(crate) fn working_diff(
     let line_count: usize = parsed.hunks.iter().map(|h| h.lines.len()).sum();
     let too_large = line_count > MAX_DIFF_LINES;
     let submodule = submodule_change(&parsed);
+    let lfs = lfs_change(&parsed);
     Ok(WorkingDiff {
         diff_id: diff_id(&raw),
         binary: parsed.binary,
         too_large,
         untracked,
-        hunks: if too_large || submodule.is_some() {
+        hunks: if too_large || submodule.is_some() || lfs.is_some() {
             Vec::new()
         } else {
             display_hunks(&parsed)
         },
         submodule,
+        lfs,
     })
 }
 
@@ -241,6 +257,28 @@ fn submodule_change(diff: &RawDiff) -> Option<SubmoduleChange> {
         old: commit("-"),
         new: commit("+"),
     })
+}
+
+/// Recognizes a diff where either side is an LFS pointer. Pointers are so
+/// short that the hunk has all of them.
+fn lfs_change(diff: &RawDiff) -> Option<LfsChange> {
+    let [hunk] = diff.hunks.as_slice() else {
+        return None;
+    };
+    let size = |sign: u8| {
+        let side: Vec<u8> = hunk
+            .lines
+            .iter()
+            .filter(|l| l[0] == b' ' || l[0] == sign)
+            .flat_map(|l| l[1..].iter().copied())
+            .collect();
+        Pointer::parse(&side).map(|p| p.size)
+    };
+    let change = LfsChange {
+        old_size: size(b'-'),
+        new_size: size(b'+'),
+    };
+    (change.old_size.is_some() || change.new_size.is_some()).then_some(change)
 }
 
 /// Splits on `\n`, keeping it, so CRLF and missing final newlines survive.

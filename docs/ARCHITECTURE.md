@@ -326,9 +326,16 @@ and `TerminalPanel` renders it with `xterm.js` in a dock below the graph.
   a branch that another worktree has opens that worktree instead. Adding and
   removing are not in the undo log. Removing is refused while a tab has the
   folder open, because Windows would then delete only part of it.
-- **LFS:** detected via `.gitattributes` filter=lfs and `git lfs env`.
-  Supports track/untrack patterns, lock/unlock (`git lfs locks --json`),
-  pointer-aware diffs, and an LFS indicator in the status bar.
+- **LFS:** the toolbar has an LFS button when `.git/lfs` exists or the root
+  `.gitattributes` has `filter=lfs`; the command palette always has it. Its
+  dialog lists patterns, files and locks from `git lfs … --json`. Locks need
+  the server, so they load only on request.
+  - Diffs of commits read the contents from the local LFS storage instead of
+    showing the pointer, or say that they are not downloaded.
+  - Uncommitted LFS files show only their sizes and are staged as a whole,
+    because a partly staged pointer would be broken. Conflicts take one side.
+  - Status and working diffs run one at a time in these repositories. The LFS
+    filter fails on Windows when two processes store the same new contents.
 
 ## Command palette and shortcuts
 

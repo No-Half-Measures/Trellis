@@ -7,6 +7,7 @@ use std::path::Path;
 
 use crate::cli::Git;
 use crate::error::{Error, Result};
+use crate::lfs::Pointer;
 
 /// Where blob reads fall back to the CLI, which can fetch objects missing
 /// from a partial clone.
@@ -73,6 +74,11 @@ pub enum BlobContent {
     /// A submodule, recorded at commit `oid`.
     Submodule {
         oid: String,
+    },
+    /// An LFS file whose contents are not downloaded.
+    LfsPointer {
+        #[specta(type = i32)]
+        size: u64,
     },
     Text {
         text: String,
@@ -334,7 +340,18 @@ fn blob_at(src: &BlobSource<'_>, commit: &gix::Commit<'_>, path: &str) -> Result
                 .stdout
         }
     };
-    Ok(classify(path, &data))
+    let Some(pointer) = Pointer::parse(&data) else {
+        return Ok(classify(path, &data));
+    };
+    let object = pointer.object(src.repo);
+    let size = pointer.size;
+    Ok(if !object.is_file() {
+        BlobContent::LfsPointer { size }
+    } else if size > MAX_BLOB_BYTES as u64 {
+        BlobContent::TooLarge { size }
+    } else {
+        classify(path, &std::fs::read(object)?)
+    })
 }
 
 fn classify(path: &str, data: &[u8]) -> BlobContent {

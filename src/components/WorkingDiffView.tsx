@@ -1,6 +1,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { MouseEvent, useRef, useState } from "react";
 import { commands } from "../bindings";
+import { formatSize } from "../lib/format";
 import type { DiffLine, HunkSelection, LineAction, Run, WorkingDiff } from "../lib/types";
 import { useAsync } from "../lib/useAsync";
 import { SubmoduleMove } from "./DiffView";
@@ -20,6 +21,8 @@ interface Props {
   onSide: (side: WorkingFile["side"]) => void;
   onClose: () => void;
 }
+
+const lfsSize = (size: number | null) => (size === null ? "not in LFS" : formatSize(size));
 
 /** A selected line, as `hunk:index`. */
 const lineKey = (hunk: number, index: number) => `${hunk}:${index}`;
@@ -131,7 +134,12 @@ export function WorkingDiffView({ sessionId, file, tick, busy, run, onSide, onCl
     );
 
   const empty =
-    diff && !diff.submodule && !diff.binary && !diff.tooLarge && diff.hunks.length === 0;
+    diff &&
+    !diff.submodule &&
+    !diff.lfs &&
+    !diff.binary &&
+    !diff.tooLarge &&
+    diff.hunks.length === 0;
   const lineActions = diff && !diff.untracked;
 
   return (
@@ -187,6 +195,12 @@ export function WorkingDiffView({ sessionId, file, tick, busy, run, onSide, onCl
         {error && <p className="error">{error}</p>}
         {!diff && !error && <p className="hint">Loading…</p>}
         {diff?.submodule && <SubmoduleMove {...diff.submodule} />}
+        {diff?.lfs && (
+          <p className="placeholder">
+            LFS file, {lfsSize(diff.lfs.oldSize)} → {lfsSize(diff.lfs.newSize)}. Stage or discard it
+            as a whole.
+          </p>
+        )}
         {diff?.binary && (
           <p className="placeholder">Binary file; stage or discard it as a whole.</p>
         )}

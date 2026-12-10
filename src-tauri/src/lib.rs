@@ -11,9 +11,9 @@ use error::IpcError;
 use git_core::{
     Blame, BlobContent, Cancel, CheckoutTarget, CommitDetails, CommitOptions, CommitResult,
     CommitStats, ConflictFile, DiffSide, FileDiff, FileHistoryEntry, Git, GraphOptions, GraphRow,
-    GraphSummary, HunkSelection, LineAction, MergeMode, OpControl, OpOutcome, OpState, Progress,
-    PullMode, PushOptions, RefList, Remote, RepoSummary, RepoWatcher, ResetMode, Resolution,
-    Session, StashAction, StashOptions, StatusFile, Submodule, UndoState, WorkingDiff,
+    GraphSummary, HunkSelection, LfsInfo, LfsLock, LineAction, MergeMode, OpControl, OpOutcome,
+    OpState, Progress, PullMode, PushOptions, RefList, Remote, RepoSummary, RepoWatcher, ResetMode,
+    Resolution, Session, StashAction, StashOptions, StatusFile, Submodule, UndoState, WorkingDiff,
     WorkingStatus, Worktree, WorktreeTarget,
 };
 use helper::{AskpassPrompt, EditRequest, HelperClosed, HelperEvent, HelperServer};
@@ -516,6 +516,23 @@ async fn remove_worktree(
     .await
 }
 
+session_command!(uses_lfs() -> bool, |s| Ok::<_, IpcError>(s.uses_lfs()));
+session_command!(lfs_info() -> LfsInfo, |s| s.lfs_info());
+session_command!(lfs_install() -> (), |s| s.lfs_install());
+session_command!(lfs_track(pattern: String, lockable: bool) -> (), |s| s
+    .lfs_track(&pattern, lockable));
+session_command!(lfs_untrack(pattern: String) -> (), |s| s
+    .lfs_untrack(&pattern));
+network_command!(lfs_pull() -> String, quiet: false, |s, c, p| s.lfs_pull(c, p));
+network_command!(lfs_locks() -> Vec<LfsLock>, quiet: false, |s, c, p| s
+    .lfs_locks(c, p));
+network_command!(lfs_lock(path: String) -> String, quiet: false, |s, c, p| s
+    .lfs_lock(&path, c, p));
+network_command!(
+    lfs_unlock(id: String, force: bool) -> String,
+    quiet: false,
+    |s, c, p| s.lfs_unlock(&id, force, c, p)
+);
 session_command!(submodules() -> Vec<Submodule>, |s| s.submodules());
 session_command!(sync_submodule(path: String) -> (), |s| s
     .sync_submodule(&path));
@@ -745,6 +762,15 @@ fn specta_builder() -> Builder<tauri::Wry> {
             remove_worktree,
             lock_worktree,
             prune_worktrees,
+            uses_lfs,
+            lfs_info,
+            lfs_install,
+            lfs_track,
+            lfs_untrack,
+            lfs_pull,
+            lfs_locks,
+            lfs_lock,
+            lfs_unlock,
             submodules,
             update_submodules,
             add_submodule,

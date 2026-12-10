@@ -79,7 +79,7 @@ editing, Cloud Patches, deep links to cloud services, Team View.
 │ WORKTREES    ├───────────────────────────────────────┤                │
 │              │ Diff / merge editor / terminal (dock) │                │
 └──────────────┴───────────────────────────────────────┴────────────────┘
-│ status bar: branch ↑2 ↓0 · rebase 3/7 · LFS · fetch 2m ago            │
+│ status bar: branch ↑2 ↓0 · rebase 3/7 · fetch 2m ago                  │
 └───────────────────────────────────────────────────────────────────────┘
 ```
 

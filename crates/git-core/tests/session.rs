@@ -1933,3 +1933,147 @@ mod worktrees {
         assert_eq!(s.worktrees().unwrap().len(), 2);
     }
 }
+
+/// These need Git LFS, which Git for Windows includes.
+mod lfs {
+    use super::*;
+    use git_core::{DiffSide, MergeMode, Resolution};
+
+    fn fixture() -> Fixture {
+        let f = Fixture::new();
+        let s = f.session();
+        assert!(!s.uses_lfs());
+        s.lfs_install().unwrap();
+        s.lfs_track("*.dat", false).unwrap();
+        assert!(s.uses_lfs());
+        f
+    }
+
+    fn delete_objects(f: &Fixture) {
+        std::fs::remove_dir_all(f.path().join(".git/lfs/objects")).unwrap();
+    }
+
+    #[test]
+    fn tracks_and_untracks_patterns() {
+        let f = fixture();
+        let s = f.session();
+        s.lfs_track("my dir/#*.psd", true).unwrap();
+        let patterns = || {
+            let info = s.lfs_info().unwrap();
+            assert!(info.version.is_some() && info.configured);
+            info.patterns
+                .into_iter()
+                .map(|p| (p.pattern, p.lockable))
+                .collect::<Vec<_>>()
+        };
+        let dat = ("*.dat".to_owned(), false);
+        assert_eq!(patterns(), [dat.clone(), ("my dir/#*.psd".into(), true)]);
+        s.lfs_untrack("my dir/#*.psd").unwrap();
+        assert_eq!(patterns(), [dat]);
+    }
+
+    #[test]
+    fn looking_at_a_repository_installs_no_hooks() {
+        let f = Fixture::new();
+        f.commit("a.txt", "1", "c1");
+        let info = f.session().lfs_info().unwrap();
+        assert!(info.patterns.is_empty() && info.files.is_empty());
+        assert!(!f.path().join(".git/hooks/pre-push").exists());
+        assert!(!f.session().uses_lfs());
+    }
+
+    #[test]
+    fn diffs_show_contents_instead_of_pointers() {
+        let f = fixture();
+        let s = f.session();
+        let first = f.commit("a.dat", "one\n", "c1");
+        f.write("a.dat", "two, longer\n");
+        f.write("new.dat", "new\n");
+        let sizes = |side, path| {
+            let d = s.working_diff(side, path, None).unwrap();
+            assert!(d.hunks.is_empty());
+            d.lfs.map(|l| (l.old_size, l.new_size))
+        };
+        assert_eq!(
+            sizes(DiffSide::Unstaged, "a.dat"),
+            Some((Some(4), Some(12)))
+        );
+        assert_eq!(sizes(DiffSide::Unstaged, "new.dat"), Some((None, Some(4))));
+        s.stage(&["a.dat".into()]).unwrap();
+        assert_eq!(sizes(DiffSide::Staged, "a.dat"), Some((Some(4), Some(12))));
+        f.run(&["commit", "-qm", "c2"]);
+
+        let second = f.run(&["rev-parse", "HEAD"]);
+        let diff = s.file_diff(&second, "a.dat", None).unwrap();
+        assert!(matches!(diff.old, BlobContent::Text { text } if text == "one\n"));
+        assert!(matches!(diff.new, BlobContent::Text { text } if text == "two, longer\n"));
+
+        let files = || s.lfs_info().unwrap().files;
+        assert!(files()[0].downloaded);
+        delete_objects(&f);
+        assert!(!files()[0].downloaded);
+        assert!(matches!(
+            s.file_at(&first, "a.dat").unwrap(),
+            BlobContent::LfsPointer { size: 4 }
+        ));
+    }
+
+    #[test]
+    fn refreshes_do_not_race_in_the_filter() {
+        let f = fixture();
+        f.commit(
+            "a.dat", "0000
+", "c1",
+        );
+        let s = f.session();
+        for i in 1..=5 {
+            f.write(
+                "a.dat",
+                &format!(
+                    "{i:04}
+"
+                ),
+            );
+            std::thread::scope(|scope| {
+                for _ in 0..2 {
+                    scope.spawn(|| s.working_diff(DiffSide::Unstaged, "a.dat", None).unwrap());
+                    scope.spawn(|| s.status().unwrap());
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn conflicts_take_one_side() {
+        let f = fixture();
+        f.commit("a.dat", "base\n", "base");
+        f.run(&["checkout", "-qb", "theirs"]);
+        f.commit("a.dat", "theirs\n", "theirs");
+        f.run(&["checkout", "-q", "main"]);
+        f.commit("a.dat", "ours\n", "ours");
+        let s = f.session();
+        assert!(s.merge("theirs", MergeMode::Default).unwrap().conflicts);
+        assert!(s.conflict_file("a.dat").unwrap().chunks.is_none());
+        s.resolve_conflict("a.dat", &Resolution::Theirs).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(f.path().join("a.dat")).unwrap(),
+            "theirs\n"
+        );
+        assert!(s.status().unwrap().conflicted.is_empty());
+    }
+
+    #[test]
+    fn pulls_missing_contents() {
+        let f = fixture();
+        f.commit("a.dat", "one\n", "c1");
+        let origin = tempfile::tempdir().unwrap();
+        let url = origin.path().to_str().unwrap();
+        f.run(&["init", "-q", "--bare", url]);
+        f.run(&["remote", "add", "origin", url]);
+        f.run(&["push", "-q", "-u", "origin", "main"]);
+        delete_objects(&f);
+        let s = f.session();
+        s.lfs_pull(&Cancel::default(), |_| {}).unwrap();
+        assert!(s.lfs_info().unwrap().files[0].downloaded);
+    }
+}

@@ -8,6 +8,7 @@ use crate::conflict::{self, ConflictFile, Resolution};
 use crate::error::{Error, Result};
 use crate::history::{CommitGraph, GraphOptions, GraphRow, GraphSummary};
 use crate::identity::{self, Identity};
+use crate::lfs::{self, LfsInfo, LfsLock};
 use crate::log::{self, Blame, FileHistoryEntry};
 use crate::patch::{self, DiffSide, HunkSelection, LineAction, WorkingDiff};
 use crate::refs::{self, RefList};
@@ -32,6 +33,8 @@ pub struct Session {
     graph: RwLock<Option<Arc<CommitGraph>>>,
     /// Held by every mutating operation so they run one at a time.
     write: Mutex<()>,
+    /// See [`Session::filtered`].
+    filter: Mutex<()>,
     /// A merge, rebase, cherry-pick or revert that stopped part-way, recorded
     /// for undo once it finishes.
     pending: Mutex<Option<(String, State)>>,
@@ -51,6 +54,7 @@ impl Session {
             dir,
             graph: RwLock::new(None),
             write: Mutex::new(()),
+            filter: Mutex::new(()),
             pending: Mutex::new(None),
         };
         Ok((session, summary))
@@ -162,6 +166,16 @@ impl Session {
         f()
     }
 
+    /// Runs a read that compares files in the working tree. With LFS these run
+    /// one at a time: its filter stores new contents as it reads them, and on
+    /// Windows fails if another process is storing the same file.
+    fn filtered<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+        let _guard = self
+            .uses_lfs()
+            .then(|| self.filter.lock().unwrap_or_else(|e| e.into_inner()));
+        f()
+    }
+
     fn undo_log<T>(&self, f: impl FnOnce(&undo::Ctx) -> Result<T>) -> Result<T> {
         let repo = self.repo();
         let git_dir = self.git_dir();
@@ -241,7 +255,7 @@ impl Session {
     }
 
     pub fn status(&self) -> Result<WorkingStatus> {
-        status::status(&self.git, &self.dir)
+        self.filtered(|| status::status(&self.git, &self.dir))
     }
 
     pub fn working_diff(
@@ -250,7 +264,7 @@ impl Session {
         path: &str,
         old_path: Option<&str>,
     ) -> Result<WorkingDiff> {
-        patch::working_diff(&self.git, &self.dir, side, path, old_path)
+        self.filtered(|| patch::working_diff(&self.git, &self.dir, side, path, old_path))
     }
 
     pub fn apply_lines(
@@ -548,6 +562,58 @@ impl Session {
 
     pub fn remove_submodule(&self, path: &str) -> Result<()> {
         self.write(|| submodule::remove(&self.git, &self.dir, path))
+    }
+
+    /// Whether the repository seems to use Git LFS.
+    pub fn uses_lfs(&self) -> bool {
+        lfs::in_use(&self.dir, self.repo.to_thread_local().common_dir())
+    }
+
+    pub fn lfs_info(&self) -> Result<LfsInfo> {
+        lfs::info(&self.git, &self.dir)
+    }
+
+    pub fn lfs_install(&self) -> Result<()> {
+        self.write(|| lfs::install(&self.git, &self.dir))
+    }
+
+    pub fn lfs_track(&self, pattern: &str, lockable: bool) -> Result<()> {
+        self.write(|| lfs::track(&self.git, &self.dir, pattern, lockable))
+    }
+
+    pub fn lfs_untrack(&self, pattern: &str) -> Result<()> {
+        self.write(|| lfs::untrack(&self.git, &self.dir, pattern))
+    }
+
+    pub fn lfs_pull(&self, cancel: &Cancel, on_progress: impl FnMut(Progress)) -> Result<String> {
+        self.write(|| lfs::pull(&self.git, &self.dir, cancel, on_progress))
+    }
+
+    pub fn lfs_locks(
+        &self,
+        cancel: &Cancel,
+        on_progress: impl FnMut(Progress),
+    ) -> Result<Vec<LfsLock>> {
+        lfs::locks(&self.git, &self.dir, cancel, on_progress)
+    }
+
+    pub fn lfs_lock(
+        &self,
+        path: &str,
+        cancel: &Cancel,
+        on_progress: impl FnMut(Progress),
+    ) -> Result<String> {
+        lfs::lock(&self.git, &self.dir, path, cancel, on_progress)
+    }
+
+    pub fn lfs_unlock(
+        &self,
+        id: &str,
+        force: bool,
+        cancel: &Cancel,
+        on_progress: impl FnMut(Progress),
+    ) -> Result<String> {
+        lfs::unlock(&self.git, &self.dir, id, force, cancel, on_progress)
     }
 
     // Fetch and push only touch remote-tracking refs and the remote, so they

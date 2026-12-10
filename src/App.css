@@ -1759,3 +1759,53 @@ button.danger-button {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
+
+.modal.lfs {
+  width: min(680px, calc(100vw - 32px));
+}
+
+.lfs-sections {
+  max-height: 65vh;
+  overflow-y: auto;
+}
+
+.lfs-sections section {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 18px;
+}
+
+.lfs-sections :is(h4, p, ul) {
+  margin: 0;
+  padding: 0;
+}
+
+.lfs-sections h4 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.lfs-sections ul {
+  max-height: 220px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.lfs-sections li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 0;
+}
+
+.lfs-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lfs-sections .field-row .toggle {
+  padding-bottom: 6px;
+}

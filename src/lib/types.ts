@@ -48,6 +48,9 @@ export type {
   ResetMode,
   Resolution,
 } from "../bindings";
+export type LfsInfo = B.LfsInfo_Serialize;
+export type LfsLock = B.LfsLock_Serialize;
+export type { LfsFile } from "../bindings";
 export type Submodule = B.Submodule_Serialize;
 export type SubmoduleChange = B.SubmoduleChange_Serialize;
 export type Worktree = B.Worktree_Serialize;

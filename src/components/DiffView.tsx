@@ -73,6 +73,7 @@ export function DiffView({
   if (isTextual(old) && isTextual(next)) {
     return <TextDiff oldText={textOf(old)} newText={textOf(next)} path={path} layout={layout} />;
   }
+  const lfs = old.kind === "lfsPointer" || next.kind === "lfsPointer";
   if (old.kind === "image" || next.kind === "image") {
     return (
       <div className="image-diff">
@@ -83,7 +84,8 @@ export function DiffView({
   }
   return (
     <div className="placeholder">
-      Binary file not shown. <BlobSize blob={old} /> → <BlobSize blob={next} />
+      {lfs ? "LFS file not downloaded." : "Binary file not shown."} <BlobSize blob={old} /> →{" "}
+      <BlobSize blob={next} />
     </div>
   );
 }
@@ -120,7 +122,13 @@ function ImageSide({ label, blob }: { label: string; blob: BlobContent }) {
       {blob.kind === "image" ? (
         <img src={blob.dataUrl} alt={label} />
       ) : (
-        <div className="placeholder">{blob.kind === "missing" ? "No file" : "Not an image"}</div>
+        <div className="placeholder">
+          {blob.kind === "missing"
+            ? "No file"
+            : blob.kind === "lfsPointer"
+              ? "Not downloaded from LFS"
+              : "Not an image"}
+        </div>
       )}
     </figure>
   );
@@ -210,6 +218,8 @@ export function BlobView({ blob, path }: { blob: BlobContent; path: string }) {
       );
     case "missing":
       return <div className="placeholder">The file does not exist in this commit.</div>;
+    case "lfsPointer":
+      return <div className="placeholder">LFS file not downloaded ({formatSize(blob.size)})</div>;
     case "binary":
       return <div className="placeholder">Binary file ({formatSize(blob.size)})</div>;
     case "tooLarge":

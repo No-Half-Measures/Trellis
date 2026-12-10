@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cli::Git;
 use crate::error::{Error, Result};
+use crate::lfs::Pointer;
 use crate::worktree::safe_join;
 
 const OURS: &str = "current";
@@ -24,7 +25,7 @@ pub struct ConflictFile {
     pub has_ours: bool,
     pub has_theirs: bool,
     /// The line-level merge, or `None` when a side deleted the file or it is
-    /// not UTF-8 text; then only a whole-file choice is possible.
+    /// not UTF-8 text (or is in LFS); then only a whole-file choice is possible.
     pub chunks: Option<Vec<MergeChunk>>,
 }
 
@@ -60,9 +61,12 @@ enum Stage {
 }
 
 impl Stage {
+    /// `None` if merging it by line makes no sense.
     fn text(&self) -> Option<&str> {
         match self {
-            Stage::Blob(blob) if !blob.contains(&0) => std::str::from_utf8(blob).ok(),
+            Stage::Blob(blob) if !blob.contains(&0) && Pointer::parse(blob).is_none() => {
+                std::str::from_utf8(blob).ok()
+            }
             _ => None,
         }
     }

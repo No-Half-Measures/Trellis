@@ -27,6 +27,7 @@ export const COMMANDS = {
   "repo.addRemote": command("Remote", "Add remote…"),
   "submodule.add": command("Submodule", "Add submodule…"),
   "submodule.update": command("Submodule", "Update all submodules"),
+  "lfs.manage": command("Repository", "Git LFS: patterns, files and locks…"),
   "changes.show": command("Changes", "Show uncommitted changes", "Ctrl+Shift+G"),
   "changes.stageAll": command("Changes", "Stage all", "Ctrl+Shift+A"),
   "changes.unstageAll": command("Changes", "Unstage all", "Ctrl+Shift+U"),

@@ -63,6 +63,7 @@ import { CommitPanel } from "./CommitPanel";
 import { ContextMenu, type MenuState } from "./ContextMenu";
 import { FileView, OpenFile } from "./FileView";
 import { Graph } from "./Graph";
+import { LfsDialog } from "./LfsDialog";
 import { MergeEditor } from "./MergeEditor";
 import { OP_NAMES, OpBanner } from "./OpBanner";
 import { ProfilesDialog } from "./ProfilesDialog";
@@ -142,6 +143,7 @@ export function RepoView({ ref, repo, active, onOpen }: Props) {
 
   /** A hidden terminal keeps its shell running. */
   const [terminal, setTerminal] = useState<"closed" | "open" | "hidden">("closed");
+  const [lfsOpen, setLfsOpen] = useState(false);
   const [profilesOpen, setProfilesOpen] = useState(false);
   const [profileTick, setProfileTick] = useState(0);
 
@@ -162,6 +164,11 @@ export function RepoView({ ref, repo, active, onOpen }: Props) {
   const submodules = useAsync<Submodule[]>(
     `${id}:${reload}:${workTick}`,
     () => commands.submodules(id),
+    String(id),
+  );
+  const usesLfs = useAsync<boolean>(
+    `${id}:${reload}:${workTick}`,
+    () => commands.usesLfs(id),
     String(id),
   );
   const op = useAsync<OpState | null>(
@@ -529,6 +536,7 @@ export function RepoView({ ref, repo, active, onOpen }: Props) {
       submodules.data?.length,
       () => submodules.data && void updateSubmodules(actions, submodules.data),
     ),
+    "lfs.manage": { run: () => setLfsOpen(true) },
     "changes.show": { run: selectWip },
     "changes.stageAll": write(
       status.data?.unstaged.length,
@@ -823,6 +831,9 @@ export function RepoView({ ref, repo, active, onOpen }: Props) {
           <button {...tool("changes.pop", "Apply and drop the newest stash")}>Pop</button>
         </span>
         <button {...tool("view.terminal", "Show or hide the terminal")}>Terminal</button>
+        {usesLfs.data && (
+          <button {...tool("lfs.manage", "Git LFS patterns, files and locks")}>LFS</button>
+        )}
         <span className="toolbar-group">
           {(
             [
@@ -1081,6 +1092,15 @@ export function RepoView({ ref, repo, active, onOpen }: Props) {
       <Toasts toasts={toasts} onDismiss={dismiss} />
       {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
       {dialog && <RepoDialog ctx={actions} spec={dialog} onClose={() => setDialog(null)} />}
+      {lfsOpen && (
+        <LfsDialog
+          sessionId={id}
+          busy={busy !== null}
+          run={run}
+          runNetwork={runNetwork}
+          onClose={() => setLfsOpen(false)}
+        />
+      )}
       {profilesOpen && profiles.data && (
         <ProfilesDialog
           sessionId={id}

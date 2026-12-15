@@ -401,10 +401,10 @@ and `TerminalPanel` renders it with `xterm.js` in a dock below the graph.
 - Writes go through one `run(label, fn)` helper in the repo view. It
   disables write buttons while busy, reports failures as toasts with git's
   stderr (including hook output), and bumps the refresh counters afterward.
-- UI state (selection, open tabs, search) is React component state. Settings
-  (recent repos) are persisted by Rust to Tauri's app config directory
-  (`%APPDATA%\dev.trellis.app\settings.json`); per-viewer view preferences
-  (diff layout, graph width, shortcuts) use `localStorage`.
+- Selection and search stay in React component state. Rust saves recent
+  repos, open tabs in order and the active tab in
+  `%APPDATA%\dev.trellis.app\settings.json`. View preferences (diff layout,
+  graph width, shortcuts) use `localStorage`.
 - Network operations (clone, fetch, pull, push) take an op id chosen by the
   frontend and a `Channel<Progress>`. The command resolves when git exits;
   meanwhile the UI shows the parsed progress with a Cancel button that calls

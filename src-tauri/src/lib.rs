@@ -24,7 +24,7 @@ use hosting::{
     Client, CommitStatus, DeviceCode, NewPullRequest, Provider, PullRequest, RemoteRepo,
 };
 use serde::Serialize;
-use settings::{Preferences, Profile, RecentRepo, Settings, ThemeChoice};
+use settings::{OpenTabs, Preferences, Profile, RecentRepo, Settings, ThemeChoice};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager};
 use tauri_specta::{Builder, Event, collect_commands, collect_events};
@@ -305,6 +305,18 @@ fn apply_appearance(app: &tauri::AppHandle, preferences: &Preferences) {
 #[specta::specta]
 fn startup_paths() -> Vec<PathBuf> {
     std::env::args_os().skip(1).map(PathBuf::from).collect()
+}
+
+#[tauri::command]
+#[specta::specta]
+fn open_tabs(state: State<'_>) -> OpenTabs {
+    state.settings.open_tabs()
+}
+
+#[tauri::command]
+#[specta::specta]
+fn save_open_tabs(state: State<'_>, tabs: OpenTabs) {
+    state.settings.save_open_tabs(tabs);
 }
 
 #[tauri::command]
@@ -979,6 +991,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
         .commands(collect_commands![
             git_info,
             startup_paths,
+            open_tabs,
+            save_open_tabs,
             updates::app_info,
             updates::check_for_update,
             updates::install_update,

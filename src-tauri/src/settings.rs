@@ -17,6 +17,13 @@ pub struct RecentRepo {
     pub name: String,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenTabs {
+    pub paths: Vec<PathBuf>,
+    pub active: Option<PathBuf>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Profile {
@@ -67,6 +74,7 @@ impl Default for Preferences {
 struct Data {
     preferences: Preferences,
     recent: Vec<RecentRepo>,
+    open_tabs: OpenTabs,
     profiles: Vec<Profile>,
     /// Profile id by repository path.
     repo_profiles: BTreeMap<PathBuf, String>,
@@ -126,6 +134,14 @@ impl Settings {
 
     pub fn remove_recent(&self, path: &Path) {
         let _ = self.update(|d| d.recent.retain(|r| r.path != path));
+    }
+
+    pub fn open_tabs(&self) -> OpenTabs {
+        self.data.lock().expect("settings lock").open_tabs.clone()
+    }
+
+    pub fn save_open_tabs(&self, tabs: OpenTabs) {
+        let _ = self.update(|d| d.open_tabs = tabs);
     }
 
     pub fn profiles(&self) -> Vec<Profile> {
@@ -256,6 +272,26 @@ mod tests {
         preferences.theme = ThemeChoice::System;
         s.save_preferences(preferences.clone()).unwrap();
         assert_eq!(Settings::load(dir.path()).preferences(), preferences);
+    }
+
+    #[test]
+    fn open_tabs_persist_and_default_to_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("settings.json"),
+            r#"{"preferences":{"zoom":120}}"#,
+        )
+        .unwrap();
+        let s = Settings::load(dir.path());
+        assert_eq!(s.preferences().zoom, 120);
+        assert_eq!(s.open_tabs(), OpenTabs::default());
+
+        let tabs = OpenTabs {
+            paths: vec!["C:/b".into(), "C:/a".into()],
+            active: Some("C:/b".into()),
+        };
+        s.save_open_tabs(tabs.clone());
+        assert_eq!(Settings::load(dir.path()).open_tabs(), tabs);
     }
 
     #[test]

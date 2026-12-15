@@ -9,6 +9,8 @@ export const commands = {
 	gitInfo: (options?: InvokeOptions) => __TAURI_INVOKE<GitInfo>("git_info", undefined, options),
 	/**  Repository paths given on the command line, e.g. `trellis C:/src/repo`. */
 	startupPaths: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("startup_paths", undefined, options),
+	openTabs: (options?: InvokeOptions) => __TAURI_INVOKE<OpenTabs_Serialize>("open_tabs", undefined, options),
+	saveOpenTabs: (tabs: OpenTabs_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<void>("save_open_tabs", { tabs }, options),
 	appInfo: (options?: InvokeOptions) => __TAURI_INVOKE<AppInfo>("app_info", undefined, options),
 	checkForUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<AvailableUpdate | null>("check_for_update", undefined, options),
 	/**
@@ -780,6 +782,18 @@ export type OpState_Serialize = {
 	kind: OpKind,
 	/**  Current step and total, for rebases. */
 	step: [number, number] | null,
+};
+
+export type OpenTabs = OpenTabs_Serialize | OpenTabs_Deserialize;
+
+export type OpenTabs_Deserialize = {
+	paths: string[],
+	active?: string | null,
+};
+
+export type OpenTabs_Serialize = {
+	paths: string[],
+	active: string | null,
 };
 
 export type OpenedRepo = OpenedRepo_Serialize | OpenedRepo_Deserialize;

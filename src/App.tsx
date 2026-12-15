@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { commands } from "./bindings";
 import { AccountsDialog } from "./components/AccountsDialog";
 import { AskpassDialog } from "./components/AskpassDialog";
@@ -27,13 +27,20 @@ import { useAsync } from "./lib/useAsync";
 import { useUpdate } from "./lib/useUpdate";
 import "./App.css";
 
+function reuseTab(tabs: OpenedRepo[], repo: OpenedRepo) {
+  const existing = tabs.find((t) => samePath(t.path, repo.path));
+  if (existing) commands.closeRepo(repo.sessionId);
+  return existing;
+}
+
 export default function App() {
   const [tabs, setTabs] = useState<OpenedRepo[]>([]);
   // `null` shows the welcome page.
   const [active, setActive] = useState<number | null>(null);
   const git = useAsync("git", () => commands.gitInfo());
   const [openError, setOpenError] = useState<string | null>(null);
-  const startupDone = useRef(false);
+  const startupStarted = useRef(false);
+  const restored = useRef(false);
   const [palette, setPalette] = useState<PaletteItem[] | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -52,34 +59,58 @@ export default function App() {
 
   const onOpened = (repo: OpenedRepo) => {
     setOpenError(null);
-    // Opening a repo that already has a tab switches to it instead.
-    const existing = tabs.find((t) => samePath(t.path, repo.path));
-    if (existing) {
-      commands.closeRepo(repo.sessionId);
-      setActive(existing.sessionId);
-      return;
-    }
-    setTabs((t) => [...t, repo]);
-    setActive(repo.sessionId);
+    const existing = reuseTab(tabs, repo);
+    if (!existing) setTabs((t) => [...t, repo]);
+    setActive((existing ?? repo).sessionId);
   };
+
+  const finishStartup = useEffectEvent((repos: OpenedRepo[], selected: string | null) => {
+    const opened = [...tabs];
+    for (const repo of repos) {
+      if (!reuseTab(opened, repo)) opened.push(repo);
+    }
+    restored.current = true;
+    setTabs(opened);
+    if (selected !== null) {
+      const match = opened.find((t) => samePath(t.path, selected));
+      setActive((match ?? opened[opened.length - 1])?.sessionId ?? null);
+    }
+  });
 
   useEffect(() => {
     // Guard against StrictMode's double effect run opening tabs twice.
-    if (startupDone.current) return;
-    startupDone.current = true;
+    if (startupStarted.current) return;
+    startupStarted.current = true;
     void commands.preferences().then(setPreferences);
-    commands.startupPaths().then(async (paths) => {
+    Promise.all([commands.openTabs(), commands.startupPaths()]).then(async ([saved, paths]) => {
+      const results = await Promise.allSettled(saved.paths.map((path) => commands.openRepo(path)));
+      const opened: OpenedRepo[] = [];
+      for (const result of results) {
+        if (result.status === "fulfilled") opened.push(result.value);
+      }
+      let selected = saved.active;
       for (const path of paths) {
         try {
           const repo = await commands.openRepo(path);
-          setTabs((t) => [...t, repo]);
-          setActive(repo.sessionId);
+          opened.push(repo);
+          selected = repo.path;
         } catch (err) {
           setOpenError(errorMessage(err));
         }
       }
+      finishStartup(opened, selected);
     });
   }, []);
+
+  useEffect(() => {
+    if (!restored.current) return;
+    commands
+      .saveOpenTabs({
+        paths: tabs.map((t) => t.path),
+        active: tabs.find((t) => t.sessionId === active)?.path ?? null,
+      })
+      .catch(() => {});
+  }, [tabs, active]);
 
   const closeTab = (id: number) => {
     commands.closeRepo(id);

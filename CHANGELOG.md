@@ -3,6 +3,13 @@
 Each version has a section named after it, which becomes the text of its
 release and of the update notice in the app.
 
+## 1.1.0
+
+Trellis now reopens the repositories you had open when you last closed it,
+in the same order and with the same tab selected. Repositories that were
+moved or deleted are skipped. A repository you open from the command line
+still opens too and becomes the selected tab.
+
 ## 1.0.0
 
 Trellis 1.0 is the first stable Windows release. Follow local changes,

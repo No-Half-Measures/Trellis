@@ -53,6 +53,9 @@ page without signing in.
    it blank on the first release to test reinstalling the same version.
    Keep tags such as `v1.0.0-rc.1` marked as pre-releases. Only publish a
    stable build as the latest release after testing the upgrade path.
+5. After publishing, verify the public download and update the installer
+   links in `README.md`, the version in `docs/download.svg`, and the checksum
+   example in `SECURITY.md`.
 
 Installed apps look for `latest.json` in the latest release at startup and
 once a day. Pre-releases are not offered to them.

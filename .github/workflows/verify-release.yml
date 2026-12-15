@@ -12,7 +12,8 @@ on:
         type: string
 
 permissions:
-  contents: read
+  # GitHub only exposes unpublished drafts to users with push access.
+  contents: write
 
 jobs:
   verify:
@@ -34,8 +35,16 @@ jobs:
         run: |
           foreach ($tag in @($env:TAG, $env:PREVIOUS) | Where-Object { $_ } | Select-Object -Unique) {
             if ($tag -cnotmatch '^v\d+\.\d+\.\d+(-[a-zA-Z0-9.-]+)?$') { throw 'Invalid tag' }
-            gh release download $tag --dir target/release/bundle/nsis --pattern '*.exe' --pattern latest.json --pattern SHA256SUMS --clobber
-            if ($LASTEXITCODE) { throw "Download failed for $tag" }
+            $releases = gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" | ConvertFrom-Json
+            $release = $releases | Where-Object tag_name -eq $tag
+            if (!$release) { throw "Missing release for $tag" }
+            $dir = New-Item -Force -ItemType Directory -Path target/release/bundle/nsis
+            $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' }
+            foreach ($file in @("Trellis_$($tag.Substring(1))_x64-setup.exe", 'latest.json', 'SHA256SUMS')) {
+              $asset = $release.assets | Where-Object name -eq $file
+              if (!$asset) { throw "Missing $file" }
+              Invoke-WebRequest "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/releases/assets/$($asset.id)" -Headers $headers -OutFile (Join-Path $dir $file)
+            }
             node scripts/verify-release.mjs $tag
             if ($LASTEXITCODE) { throw "Verification failed for $tag" }
           }

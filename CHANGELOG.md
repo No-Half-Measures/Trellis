@@ -3,6 +3,31 @@
 Each version has a section named after it, which becomes the text of its
 release and of the update notice in the app.
 
+## 1.0.0
+
+Trellis 1.0 is the first stable Windows release. Follow local changes,
+branches and pull requests on one graph, then open the files behind a commit
+without leaving your repository.
+
+### Install or upgrade
+
+Download **Trellis_1.0.0_x64-setup.exe** for Windows 10 or 11 (x64).
+You need Git for Windows 2.40 or newer. The installer has no Windows publisher
+certificate. Compare the download against **SHA256SUMS** before opening it.
+If you installed the release candidate, check for updates in Settings.
+
+### What's included
+
+- Search commits by author, file, date or changed text.
+- Stage individual lines, split changes into commits and undo local Git actions.
+- Drag branches to merge or rebase, edit commit history and resolve conflicts
+  in the three-way editor.
+- Work with GitHub pull requests, GitLab merge requests, CI results,
+  worktrees, submodules and Git LFS.
+
+[Read the guide](https://no-half-measures.github.io/Trellis/) or
+[report an issue](https://github.com/No-Half-Measures/Trellis/issues/new/choose).
+
 ## 1.0.0-rc.1
 
 The first release candidate for Trellis 1.0 brings a visual Git workflow to

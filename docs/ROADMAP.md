@@ -94,7 +94,8 @@ are rough. Each phase ends with a usable build and a tagged pre-release.
 - [x] NSIS installer, `tauri-plugin-updater` with signed releases
 - [x] User docs site, screenshots, changelog
 - Code signing: needs a certificate, see [RELEASING.md](RELEASING.md#code-signing)
-- Publish 1.0.0
+- [x] Publish a release candidate and verify the installer
+- Publish 1.0.0 after testing the upgrade from the candidate
 
 **Total:** roughly 6–8 months part-time.
 

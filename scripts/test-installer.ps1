@@ -17,6 +17,9 @@ function Install-Trellis([string]$ReleaseTag, [string[]]$Options) {
     $installer = Get-Item "target/release/bundle/nsis/Trellis_${version}_x64-setup.exe"
     $setup = Start-Process -FilePath $installer.FullName -ArgumentList $Options -WindowStyle Hidden -PassThru
     if (!$setup.WaitForExit(120000) -or $setup.ExitCode -ne 0) { throw "Installation failed for $version." }
+    $actual = (Get-Item (Join-Path $destination 'trellis.exe')).VersionInfo.ProductVersion
+    if ($actual -ne $version) { throw "Expected Trellis $version, found $actual." }
+    Write-Output "Installed Trellis $actual."
 }
 
 function Test-TrellisLaunch([string]$Name) {

@@ -257,6 +257,11 @@ export function Graph(props: Props) {
   });
 
   function onKeyDown(e: KeyboardEvent) {
+    if (
+      (e.key === "PageUp" || e.key === "PageDown") &&
+      (e.ctrlKey || e.shiftKey || e.altKey || e.metaKey)
+    )
+      return;
     const step: Record<string, number> = {
       ArrowDown: 1,
       ArrowUp: -1,

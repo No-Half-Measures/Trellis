@@ -6,6 +6,8 @@ export const TERMINAL_COMMANDS: CommandId[] = [
   "app.palette",
   "app.nextTab",
   "app.previousTab",
+  "app.moveTabLeft",
+  "app.moveTabRight",
   "view.terminal",
 ];
 

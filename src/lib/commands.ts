@@ -70,6 +70,8 @@ export const COMMANDS = {
   "app.closeTab": command("Trellis", "Close tab", "Ctrl+W"),
   "app.nextTab": command("Trellis", "Next tab", "Ctrl+Tab"),
   "app.previousTab": command("Trellis", "Previous tab", "Ctrl+Shift+Tab"),
+  "app.moveTabLeft": command("Trellis", "Move tab left", "Ctrl+Shift+PageUp"),
+  "app.moveTabRight": command("Trellis", "Move tab right", "Ctrl+Shift+PageDown"),
   "app.shortcuts": command("Trellis", "Keyboard shortcuts…"),
 } satisfies Record<string, CommandInfo>;
 

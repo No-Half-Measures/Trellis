@@ -194,6 +194,10 @@ pre.error {
   border-color: var(--border);
 }
 
+.tab.dragging {
+  opacity: 0.6;
+}
+
 .tab.new {
   padding: 4px 12px;
 }

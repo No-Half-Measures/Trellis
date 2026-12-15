@@ -3,6 +3,11 @@
 Each version has a section named after it, which becomes the text of its
 release and of the update notice in the app.
 
+## Unreleased
+
+You can drag tabs to reorder them or move them with Ctrl+Shift+PageUp/PageDown,
+and Trellis remembers the order the next time you open it.
+
 ## 1.1.0
 
 Trellis now reopens the repositories you had open when you last closed it,

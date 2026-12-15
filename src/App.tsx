@@ -27,6 +27,8 @@ import { useAsync } from "./lib/useAsync";
 import { useUpdate } from "./lib/useUpdate";
 import "./App.css";
 
+const TAB_MIME = "application/x-trellis-tab";
+
 function reuseTab(tabs: OpenedRepo[], repo: OpenedRepo) {
   const existing = tabs.find((t) => samePath(t.path, repo.path));
   if (existing) commands.closeRepo(repo.sessionId);
@@ -35,6 +37,7 @@ function reuseTab(tabs: OpenedRepo[], repo: OpenedRepo) {
 
 export default function App() {
   const [tabs, setTabs] = useState<OpenedRepo[]>([]);
+  const [dragging, setDragging] = useState<number | null>(null);
   // `null` shows the welcome page.
   const [active, setActive] = useState<number | null>(null);
   const git = useAsync("git", () => commands.gitInfo());
@@ -119,7 +122,15 @@ export default function App() {
     if (active === id) setActive(remaining[remaining.length - 1]?.sessionId ?? null);
   };
 
-  const current = tabs.find((t) => t.sessionId === active);
+  const activeIndex = tabs.findIndex((t) => t.sessionId === active);
+  const current = tabs[activeIndex];
+
+  const moveTab = (from: number, to: number) => {
+    const reordered = [...tabs];
+    const [tab] = reordered.splice(from, 1);
+    reordered.splice(to, 0, tab);
+    setTabs(reordered);
+  };
 
   const openPath = async (path: string) => {
     try {
@@ -131,7 +142,7 @@ export default function App() {
   };
 
   const switchTab = (step: number) => {
-    const i = tabs.findIndex((t) => t.sessionId === active);
+    const i = activeIndex;
     const next = i < 0 ? (step > 0 ? 0 : tabs.length - 1) : (i + step + tabs.length) % tabs.length;
     setActive(tabs[next].sessionId);
   };
@@ -151,6 +162,14 @@ export default function App() {
     "app.closeTab": { disabled: !current, run: () => current && closeTab(current.sessionId) },
     "app.nextTab": { disabled: tabs.length === 0, run: () => switchTab(1) },
     "app.previousTab": { disabled: tabs.length === 0, run: () => switchTab(-1) },
+    "app.moveTabLeft": {
+      disabled: activeIndex <= 0,
+      run: () => moveTab(activeIndex, activeIndex - 1),
+    },
+    "app.moveTabRight": {
+      disabled: !current || activeIndex === tabs.length - 1,
+      run: () => moveTab(activeIndex, activeIndex + 1),
+    },
     ...repoView.current?.commands(),
   });
 
@@ -210,11 +229,33 @@ export default function App() {
   return (
     <div className="app">
       <nav className="tabs" aria-label="Open repositories">
-        {tabs.map((t) => (
+        {tabs.map((t, index) => (
           <div
             key={t.sessionId}
-            className={`tab${t.sessionId === active ? " active" : ""}`}
+            className={`tab${t.sessionId === active ? " active" : ""}${t.sessionId === dragging ? " dragging" : ""}`}
             title={t.path}
+            draggable
+            onDragStart={(e) => {
+              setDragging(t.sessionId);
+              e.dataTransfer.setData(TAB_MIME, String(t.sessionId));
+              e.dataTransfer.effectAllowed = "move";
+            }}
+            onDragOver={(e) => {
+              if (!e.dataTransfer.types.includes(TAB_MIME)) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+              const from = tabs.findIndex((tab) => tab.sessionId === dragging);
+              if (from < 0 || from === index) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const midpoint = rect.left + rect.width / 2;
+              if (from < index ? e.clientX > midpoint : e.clientX < midpoint) moveTab(from, index);
+            }}
+            onDrop={(e) => {
+              if (!e.dataTransfer.types.includes(TAB_MIME)) return;
+              e.preventDefault();
+              setDragging(null);
+            }}
+            onDragEnd={() => setDragging(null)}
             onClick={() => setActive(t.sessionId)}
             onAuxClick={(e) => e.button === 1 && closeTab(t.sessionId)}
           >

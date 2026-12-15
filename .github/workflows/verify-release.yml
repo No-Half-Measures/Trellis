@@ -1,0 +1,47 @@
+name: Verify Windows release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to verify (including drafts)
+        required: true
+        type: string
+      previous:
+        description: Optional older release tag to upgrade from
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Download and verify the signed assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPDATER_PUBKEY: ${{ vars.UPDATER_PUBKEY }}
+          TAG: ${{ inputs.tag }}
+          PREVIOUS: ${{ inputs.previous }}
+        run: |
+          foreach ($tag in @($env:TAG, $env:PREVIOUS) | Where-Object { $_ } | Select-Object -Unique) {
+            if ($tag -cnotmatch '^v\d+\.\d+\.\d+(-[a-zA-Z0-9.-]+)?$') { throw 'Invalid tag' }
+            gh release download $tag --dir target/release/bundle/nsis --pattern '*.exe' --pattern latest.json --pattern SHA256SUMS --clobber
+            if ($LASTEXITCODE) { throw "Download failed for $tag" }
+            node scripts/verify-release.mjs $tag
+            if ($LASTEXITCODE) { throw "Verification failed for $tag" }
+          }
+      - name: Install, open a repository and test update mode
+        run: ./scripts/test-installer.ps1 -Tag $env:TAG -Previous $env:PREVIOUS -TestUpdate
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          TAG: ${{ inputs.tag }}
+          PREVIOUS: ${{ inputs.previous }}

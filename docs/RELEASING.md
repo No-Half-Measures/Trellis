@@ -46,7 +46,11 @@ page without signing in.
    ```
 
 4. The workflow checks installation and opens a disposable repository on
-   Windows. Test the draft installer and verify its SHA-256 checksum.
+   Windows. Run **Verify Windows release** from Actions against the draft tag.
+   It verifies the downloaded installer, checksums and updater signature,
+   runs the installer in update mode and checks that recent repositories
+   survive. Supply the previous tag for an upgrade across versions. Leave
+   it blank on the first release to test reinstalling the same version.
    Keep tags such as `v1.0.0-rc.1` marked as pre-releases. Only publish a
    stable build as the latest release after testing the upgrade path.
 

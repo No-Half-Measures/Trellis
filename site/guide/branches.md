@@ -11,7 +11,7 @@ a branch to cherry-pick it. Right-click menus have the same actions.
 
 ## Fetch, pull and push
 
-The toolbar buttons work on the current branch. The arrow next to **Pull**
+The toolbar buttons work on the current branch. The merge icon next to **Pull**
 chooses what happens when both sides have new commits: only fast-forward,
 merge or rebase.
 

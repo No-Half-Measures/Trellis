@@ -28,6 +28,10 @@ dist-ssr
 # Secrets
 .env
 .env.*
+*.key
+*.pfx
+*.p12
+*.dpapi
 !.env.example
 
 # Written by scripts/release.mjs

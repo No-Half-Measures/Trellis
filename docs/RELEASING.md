@@ -34,8 +34,9 @@ page without signing in.
 
 ## Each release
 
-1. Set `version` under `[workspace.package]` in `Cargo.toml`, and run
-   `cargo check` to update `Cargo.lock`.
+1. Set `version` under `[workspace.package]` in `Cargo.toml`, run
+   `cargo check` to update `Cargo.lock`, and run
+   `npm version --no-git-tag-version <version>` to sync the frontend.
 2. In `CHANGELOG.md`, rename "Unreleased" to the version, such as `## 1.0.0`.
 3. Commit, then tag and push:
 
@@ -44,8 +45,10 @@ page without signing in.
    git push origin main v1.0.0
    ```
 
-4. When the Release workflow is done, install the `.exe` from the draft
-   release and try it. Then publish the draft as the latest release.
+4. The workflow checks installation and opens a disposable repository on
+   Windows. Test the draft installer and verify its SHA-256 checksum.
+   Keep tags such as `v1.0.0-rc.1` marked as pre-releases. Only publish a
+   stable build as the latest release after testing the upgrade path.
 
 Installed apps look for `latest.json` in the latest release at startup and
 once a day. Pre-releases are not offered to them.

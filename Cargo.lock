@@ -1540,7 +1540,7 @@ dependencies = [
 
 [[package]]
 name = "git-core"
-version = "0.1.0"
+version = "1.0.0-rc.1"
 dependencies = [
  "base64 0.23.1",
  "gix",
@@ -2614,7 +2614,7 @@ dependencies = [
 
 [[package]]
 name = "graph"
-version = "0.1.0"
+version = "1.0.0-rc.1"
 
 [[package]]
 name = "gtk"
@@ -2739,7 +2739,7 @@ dependencies = [
 
 [[package]]
 name = "hosting"
-version = "0.1.0"
+version = "1.0.0-rc.1"
 dependencies = [
  "reqwest",
  "serde",
@@ -4401,7 +4401,7 @@ dependencies = [
 
 [[package]]
 name = "pty"
-version = "0.1.0"
+version = "1.0.0-rc.1"
 dependencies = [
  "portable-pty",
  "tempfile",
@@ -6018,7 +6018,7 @@ dependencies = [
 
 [[package]]
 name = "trellis"
-version = "0.1.0"
+version = "1.0.0-rc.1"
 dependencies = [
  "git-core",
  "hosting",

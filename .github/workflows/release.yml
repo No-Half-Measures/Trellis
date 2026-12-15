@@ -33,7 +33,7 @@ jobs:
 
       - run: node scripts/release.mjs config
 
-      - name: Build and sign the installer
+      - name: Build the installer and sign the updater artifact
         run: npx tauri build --config release.conf.json
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -41,14 +41,23 @@ jobs:
           TRELLIS_GITHUB_CLIENT_ID: ${{ vars.TRELLIS_GITHUB_CLIENT_ID }}
           TRELLIS_GITLAB_CLIENT_ID: ${{ vars.TRELLIS_GITLAB_CLIENT_ID }}
 
+      - name: Test installation and launch on Windows
+        run: ./scripts/test-installer.ps1
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+
       - name: Create the draft release
         shell: bash
         run: |
+          set -euo pipefail
           node scripts/release.mjs manifest
           node scripts/release.mjs notes
           cd target/release/bundle/nsis
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            "${flags[@]}" \
             --title "Trellis ${GITHUB_REF_NAME#v}" --notes-file "$GITHUB_WORKSPACE/notes.md" \
-            *_"${GITHUB_REF_NAME#v}"_x64-setup.exe latest.json
+            *_"${GITHUB_REF_NAME#v}"_x64-setup.exe latest.json SHA256SUMS
         env:
           GH_TOKEN: ${{ github.token }}

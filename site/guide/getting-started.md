@@ -5,11 +5,10 @@
 You need Windows 10 or 11 and
 [Git for Windows](https://git-scm.com/download/win) 2.40 or newer.
 
-Run the installer from the project's releases page. It installs for your user
-only and does not need administrator rights.
-
-The installer is not signed with a Windows certificate yet, so Windows may say
-it "protected your PC". To continue, choose **More info**, then **Run anyway**.
+Download the x64 installer from the [Trellis releases page](https://github.com/No-Half-Measures/Trellis/releases).
+The preview installer has no Windows publisher certificate. Check the
+[installer hash](https://github.com/No-Half-Measures/Trellis/blob/main/SECURITY.md#verifying-downloads)
+before running it. Installation is per user.
 
 ## Open a repository
 

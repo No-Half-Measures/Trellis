@@ -2,6 +2,11 @@ name: Bug report
 description: Something in Trellis does not work as expected
 labels: [bug]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        For a suspected vulnerability, [send a private security report](https://github.com/No-Half-Measures/Trellis/security/advisories/new).
+        Please use a sample repository for reproduction steps and screenshots.
   - type: textarea
     attributes:
       label: What happened?

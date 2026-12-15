@@ -8,10 +8,10 @@ diff, or choose **History** or **Blame** next to it.
 
 ## Show less
 
-- The **Remotes**, **Tags** and **Stashes** boxes in the toolbar hide those
-  from the graph.
+- Use **Graph visibility** in the toolbar to show or hide remotes, tags and
+  stashes.
 - Point at a branch on the left to hide it (◉) or to show only it (**S**).
-  **Reset** in the toolbar shows everything again.
+  Choose **Reset refs** under **Graph visibility** to clear these filters.
 
 ## Search
 

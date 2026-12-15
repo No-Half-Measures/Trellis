@@ -5,6 +5,7 @@
 //   node scripts/release.mjs notes         writes notes.md from the changelog
 // RELEASE_URL is the address of the project's releases page, and UPDATER_PUBKEY
 // the public half of the key that signs updates.
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -61,6 +62,10 @@ const commands = {
       },
     };
     writeFileSync(join(BUNDLE, "latest.json"), JSON.stringify(manifest, null, 2));
+    const digest = createHash("sha256")
+      .update(readFileSync(join(BUNDLE, installers[0])))
+      .digest("hex");
+    writeFileSync(join(BUNDLE, "SHA256SUMS"), `${digest}  ${installers[0]}\n`);
   },
   notes() {
     writeFileSync("notes.md", notes());

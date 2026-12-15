@@ -11,8 +11,8 @@
 
 <p align="center">
   <a href="#run-trellis">Run Trellis</a> ·
-  <a href="site/guide/getting-started.md">User guide</a> ·
-  <a href="site/guide/shortcuts.md">Shortcuts</a> ·
+  <a href="https://no-half-measures.github.io/Trellis/guide/getting-started.html">User guide</a> ·
+  <a href="https://no-half-measures.github.io/Trellis/guide/shortcuts.html">Shortcuts</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
@@ -46,6 +46,14 @@ back to the change that introduced it.
   can't be undone. [How undo works](site/guide/undo.md)
 
 ## Run Trellis
+
+**Windows 10 or 11 (x64)** · [Git for Windows](https://git-scm.com/download/win) 2.40 or newer
+
+Find preview builds on the [releases page](https://github.com/No-Half-Measures/Trellis/releases).
+The first release candidate has no Windows publisher certificate.
+[Verify the installer](SECURITY.md#verifying-downloads) before running it.
+
+### Build from source
 
 To build from source on **Windows 10 or 11**, you'll need
 [Git for Windows](https://git-scm.com/download/win) 2.40 or newer, Node.js
@@ -125,7 +133,7 @@ build environment. Neither flow needs a client secret.
 
 </details>
 
-[Product design](docs/DESIGN.md) · [Roadmap](docs/ROADMAP.md) · [Release guide](docs/RELEASING.md)
+[Report a bug](https://github.com/No-Half-Measures/Trellis/issues/new/choose) · [Security policy](SECURITY.md) · [Product design](docs/DESIGN.md) · [Roadmap](docs/ROADMAP.md) · [Release guide](docs/RELEASING.md)
 
 ## License
 

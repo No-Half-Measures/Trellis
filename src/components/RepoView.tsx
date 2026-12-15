@@ -3,6 +3,7 @@ import { confirm } from "@tauri-apps/plugin-dialog";
 import {
   KeyboardEvent as ReactKeyboardEvent,
   useEffect,
+  useId,
   useImperativeHandle,
   useRef,
   useState,
@@ -76,10 +77,18 @@ import { OP_NAMES, OpBanner } from "./OpBanner";
 import { ProfilesDialog } from "./ProfilesDialog";
 import { RepoDialog, type DialogSpec } from "./RepoDialog";
 import { Sidebar } from "./Sidebar";
+import { COMMANDS } from "../lib/commands";
+import { ToolbarIcon } from "./ToolbarIcon";
 import { TerminalPanel } from "./TerminalPanel";
 import { Toasts, useToasts } from "./Toasts";
 import { WorkingDiffView } from "./WorkingDiffView";
 import { ignorePattern, WorkingFile, WorkingPanel, type CommitDraft } from "./WorkingPanel";
+
+const visibility = [
+  ["hideRemotes", "Remotes"],
+  ["hideTags", "Tags"],
+  ["hideStashes", "Stashes"],
+] as const;
 
 const DEFAULT_OPTIONS: GraphOptions = {
   hiddenRefs: [],
@@ -519,7 +528,11 @@ export function RepoView(props: Props) {
   useEffect(() => {
     if (!active || !(file || workFile)) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || document.querySelector(".modal-backdrop, .context-menu")) return;
+      if (
+        e.key !== "Escape" ||
+        document.querySelector(".modal-backdrop, .context-menu, :popover-open")
+      )
+        return;
       setFile(null);
       setWorkFile(null);
     };
@@ -541,7 +554,37 @@ export function RepoView(props: Props) {
 
   const headBranch = refs.data?.local.find((b) => b.name === refs.data?.headBranch);
   const highlight = search ? new Set(search.hits) : null;
+  const filterId = useId();
+  const filterButton = useRef<HTMLButtonElement>(null);
+  const filterMenu = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const button = filterButton.current;
+    const menu = filterMenu.current;
+    if (!active || !button || !menu) return;
+
+    // The native popover is in the top layer. Use viewport coordinates even
+    // when WebView2 cannot resolve an implicit CSS anchor for the button.
+    const position = () => {
+      if (!menu.matches(":popover-open")) return;
+      const rect = button.getBoundingClientRect();
+      const { width, height } = menu.getBoundingClientRect();
+      const left = rect.left + (rect.width - width) / 2;
+      const below = rect.bottom + 6;
+      const top = below + height <= window.innerHeight - 8 ? below : rect.top - height - 6;
+      menu.style.left = `${Math.max(8, Math.min(left, window.innerWidth - width - 8))}px`;
+      menu.style.top = `${Math.max(8, top)}px`;
+    };
+    const observer = new ResizeObserver(position);
+    observer.observe(menu);
+    observer.observe(button);
+    window.addEventListener("resize", position);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", position);
+    };
+  }, [active]);
   const filtered = options.soloRefs.length + options.hiddenRefs.length;
+  const filterCount = filtered + visibility.filter(([key]) => options[key]).length;
   const currentProfile = profile.data?.profile ?? null;
   const headLabel =
     refs.data?.headOid && `HEAD (${refs.data.headBranch ?? shortOid(refs.data.headOid)})`;
@@ -684,7 +727,12 @@ export function RepoView(props: Props) {
   /** Props of the toolbar button for a command. */
   const tool = (command: keyof typeof repoCommands, title: string) => {
     const { run, disabled }: { run: () => void; disabled?: boolean } = repoCommands[command];
-    return { disabled, title: shortcuts.hint(title, command), onClick: run };
+    return {
+      disabled,
+      "aria-label": COMMANDS[command].label,
+      title: shortcuts.hint(title, command),
+      onClick: run,
+    };
   };
 
   const selectedMenu = selectedCommit.data ? commitMenu(actions, selectedCommit.data) : [];
@@ -821,7 +869,7 @@ export function RepoView(props: Props) {
               undo.data?.undo ? `Undo: ${undo.data.undo.label}` : "Nothing to undo",
             )}
           >
-            ↶ Undo
+            <ToolbarIcon name="undo" />
           </button>
           <button
             {...tool(
@@ -829,12 +877,17 @@ export function RepoView(props: Props) {
               undo.data?.redo ? `Redo: ${undo.data.redo.label}` : "Nothing to redo",
             )}
           >
-            ↷ Redo
+            <ToolbarIcon name="redo" />
+          </button>
+          <button {...tool("repo.refresh", "Refresh refs, graph and status")}>
+            <ToolbarIcon name="refresh" />
           </button>
         </span>
-        <button {...tool("repo.refresh", "Reload refs, graph and status")}>⟳ Refresh</button>
         <span className="toolbar-group">
-          <button {...tool("repo.fetch", "Fetch all remotes")}>Fetch</button>
+          <button {...tool("repo.fetch", "Fetch all remotes")}>
+            <ToolbarIcon name="fetch" />
+            Fetch
+          </button>
           <span className="split-button">
             <button
               {...tool(
@@ -846,21 +899,25 @@ export function RepoView(props: Props) {
             >
               Pull
             </button>
-            <select
-              aria-label="Pull mode"
-              value={pullMode}
-              onChange={(e) => {
-                const mode = e.currentTarget.value as PullMode;
-                setPullMode(mode);
-                savePref(PULL_MODE_KEY, mode);
-              }}
-            >
-              {Object.entries(PULL_LABELS).map(([mode, label]) => (
-                <option key={mode} value={mode}>
-                  {label}
-                </option>
-              ))}
-            </select>
+            <span className="pull-mode">
+              <ToolbarIcon name="merge" />
+              <select
+                aria-label="Pull mode"
+                title={`Pull mode: ${PULL_LABELS[pullMode]}`}
+                value={pullMode}
+                onChange={(e) => {
+                  const mode = e.currentTarget.value as PullMode;
+                  setPullMode(mode);
+                  savePref(PULL_MODE_KEY, mode);
+                }}
+              >
+                {Object.entries(PULL_LABELS).map(([mode, label]) => (
+                  <option key={mode} value={mode}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </span>
           </span>
           <button
             {...tool(
@@ -870,62 +927,90 @@ export function RepoView(props: Props) {
                 : "Push the current branch",
             )}
           >
+            <ToolbarIcon name="up" />
             Push
             {headBranch?.upstream && headBranch.upstream.ahead > 0
               ? ` ${headBranch.upstream.ahead}`
               : ""}
           </button>
         </span>
-        <button {...tool("branch.create", "Create a branch at HEAD")}>Branch</button>
         <span className="toolbar-group">
-          <button {...tool("changes.stash", "Stash all changes, including untracked files")}>
-            Stash
+          <button {...tool("branch.create", "Create a branch at HEAD")}>
+            <ToolbarIcon name="branch" />
+            <span className="tool-label">Branch</span>
           </button>
-          <button {...tool("changes.pop", "Apply and drop the newest stash")}>Pop</button>
+          <button {...tool("changes.stash", "Stash all changes, including untracked files")}>
+            <ToolbarIcon name="stash" />
+            <span className="tool-label">Stash</span>
+          </button>
+          <button {...tool("changes.pop", "Apply and drop the newest stash")}>
+            <ToolbarIcon name="pop" />
+            <span className="tool-label">Pop</span>
+          </button>
         </span>
-        <button {...tool("view.terminal", "Show or hide the terminal")}>Terminal</button>
-        {usesLfs.data && (
-          <button {...tool("lfs.manage", "Git LFS patterns, files and locks")}>LFS</button>
-        )}
         <span className="toolbar-group">
-          {(
-            [
-              ["hideRemotes", "Remotes"],
-              ["hideTags", "Tags"],
-              ["hideStashes", "Stashes"],
-            ] as const
-          ).map(([key, label]) => (
-            <label key={key} className="toggle">
-              <input
-                type="checkbox"
-                checked={!options[key]}
-                onChange={(e) => setOptions({ ...options, [key]: !e.currentTarget.checked })}
-              />
-              {label}
-            </label>
-          ))}
-        </span>
-        {filtered > 0 && (
-          <span className="toolbar-group">
-            <span className="muted">
-              {options.soloRefs.length > 0 && `Solo ${options.soloRefs.length}`}
-              {options.soloRefs.length > 0 && options.hiddenRefs.length > 0 && " · "}
-              {options.hiddenRefs.length > 0 && `Hidden ${options.hiddenRefs.length}`}
+          <button
+            {...tool("view.terminal", "Show or hide the terminal")}
+            aria-pressed={terminal === "open"}
+          >
+            <ToolbarIcon name="terminal" />
+          </button>
+          {usesLfs.data && (
+            <button {...tool("lfs.manage", "Git LFS patterns, files and locks")}>LFS</button>
+          )}
+          <button
+            ref={filterButton}
+            popoverTarget={filterId}
+            className={filterCount ? "filtered" : undefined}
+            title="Graph visibility"
+            aria-label={
+              filterCount ? `Graph visibility, ${filterCount} active filters` : "Graph visibility"
+            }
+          >
+            <ToolbarIcon name="filter" />
+            {filterCount > 0 && <span>{filterCount}</span>}
+          </button>
+          {active && (
+            <span ref={filterMenu} popover="auto" id={filterId} className="graph-filters">
+              <strong>Show in graph</strong>
+              {visibility.map(([key, label]) => (
+                <label key={key} className="toggle">
+                  <input
+                    type="checkbox"
+                    checked={!options[key]}
+                    onChange={(e) => setOptions({ ...options, [key]: !e.currentTarget.checked })}
+                  />
+                  {label}
+                </label>
+              ))}
+              {filtered > 0 && (
+                <span className="ref-filters">
+                  <span className="muted">
+                    {options.soloRefs.length > 0 && `Solo ${options.soloRefs.length}`}
+                    {options.soloRefs.length > 0 && options.hiddenRefs.length > 0 && " · "}
+                    {options.hiddenRefs.length > 0 && `Hidden ${options.hiddenRefs.length}`}
+                  </span>
+                  <button className="link" onClick={repoCommands["view.reset"].run}>
+                    Reset refs
+                  </button>
+                </span>
+              )}
             </span>
-            <button className="link" onClick={repoCommands["view.reset"].run}>
-              Reset
-            </button>
-          </span>
-        )}
+          )}
+        </span>
         <span className="search">
+          <ToolbarIcon name="search" />
           <input
             ref={searchInput}
             value={query}
             onChange={(e) => setQuery(e.currentTarget.value)}
             onKeyDown={onSearchKey}
-            placeholder="Search commits: text, author: message: file: change: commit: before: after: @me"
+            placeholder="Search commits"
             aria-label="Search commits"
-            title={shortcuts.hint("Search commits", "repo.search")}
+            title={
+              shortcuts.hint("Search commits", "repo.search") +
+              "\nFilters: author: message: file: change: commit: before: after: @me"
+            }
           />
           {search && search.hits.length > 0 && (
             <>
@@ -937,28 +1022,32 @@ export function RepoView(props: Props) {
                 title="Previous (Shift+Enter)"
                 aria-label="Previous match"
               >
-                ↑
+                <ToolbarIcon name="up" />
               </button>
               <button onClick={() => stepSearch(1)} title="Next (Enter)" aria-label="Next match">
-                ↓
+                <ToolbarIcon name="down" />
               </button>
             </>
           )}
         </span>
         <button
           className="profile-button"
+          aria-haspopup="menu"
+          aria-label={`Commit profile: ${profile.data?.profile?.label ?? "No profile"}`}
           disabled={busy !== null}
           title={
             profile.data?.identity
-              ? `Committing as ${profile.data.identity}`
-              : "No name and email set for commits"
+              ? `Commit profile: ${profile.data.profile?.label ?? "Git defaults"}\nCommitting as ${profile.data.identity}`
+              : "Commit profile: no name and email set"
           }
           onClick={(e) => {
             const { left, bottom } = e.currentTarget.getBoundingClientRect();
             profileMenu(left, bottom + 4);
           }}
         >
-          {profile.data?.profile?.label ?? "No profile"} ▾
+          <ToolbarIcon name="profile" />
+          {profile.data?.profile && <span>{profile.data.profile.label}</span>}
+          <ToolbarIcon name="chevron" />
         </button>
       </header>
 

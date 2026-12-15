@@ -8,6 +8,7 @@ import { RepoView, type RepoHandle } from "./components/RepoView";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { UpdateDialog } from "./components/UpdateDialog";
+import { ToolbarIcon } from "./components/ToolbarIcon";
 import { pickFolder, Welcome } from "./components/Welcome";
 import type { OpenedRepo, Preferences } from "./lib/types";
 import { COMMAND_IDS, COMMANDS } from "./lib/commands";
@@ -245,19 +246,21 @@ export default function App() {
             </button>
           )}
           <button
-            className="link"
+            className="status-action"
+            aria-label="Show command palette"
             title={shortcuts.hint("Show command palette", "app.palette")}
             onClick={() => void openPalette()}
           >
-            Commands
+            <ToolbarIcon name="commands" />
           </button>
           <button
-            className="link"
+            className="status-action"
+            aria-label="Settings"
             title={shortcuts.hint("Settings", "app.settings")}
             disabled={!preferences}
             onClick={() => setSettingsOpen(true)}
           >
-            Settings
+            <ToolbarIcon name="settings" />
           </button>
           {git.error ? (
             <span className="error-text">{git.error}</span>

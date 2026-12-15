@@ -7,7 +7,7 @@ import { Modal } from "./Modal";
 const THEMES: Record<Preferences["theme"], string> = {
   system: "Same as Windows",
   light: "Light",
-  dark: "Dark",
+  dark: "Midnight (dark)",
 };
 const ZOOMS = [80, 90, 100, 110, 125, 150];
 const FETCH_MINUTES = [1, 5, 10, 30, 60];

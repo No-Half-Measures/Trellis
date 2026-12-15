@@ -32,9 +32,9 @@ pub struct Profile {
 #[serde(rename_all = "camelCase")]
 pub enum ThemeChoice {
     /// Follow Windows.
-    #[default]
     System,
     Light,
+    #[default]
     Dark,
 }
 
@@ -54,7 +54,7 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
-            theme: ThemeChoice::System,
+            theme: ThemeChoice::default(),
             zoom: 100,
             auto_fetch_minutes: 10,
             check_updates: true,
@@ -252,7 +252,8 @@ mod tests {
                 ..Preferences::default()
             }
         );
-        preferences.theme = ThemeChoice::Dark;
+        assert_eq!(preferences.theme, ThemeChoice::Dark);
+        preferences.theme = ThemeChoice::System;
         s.save_preferences(preferences.clone()).unwrap();
         assert_eq!(Settings::load(dir.path()).preferences(), preferences);
     }

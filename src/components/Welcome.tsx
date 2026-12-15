@@ -27,6 +27,52 @@ const repoNameFromUrl = (url: string) =>
     .pop()
     ?.replace(/\.git$/, "") ?? "";
 
+function ActionIcon({ path }: { path: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d={path} />
+    </svg>
+  );
+}
+
+function WelcomeHeader() {
+  return (
+    <header className="welcome-header">
+      <h1>Trellis</h1>
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 360 84"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+      >
+        <path d="M0 42H360" />
+        <path d="M70 42C100 42 90 12 120 12H204C234 12 224 42 254 42" />
+        <path stroke="var(--renamed)" d="M146 42C176 42 166 72 196 72H252C282 72 272 42 302 42" />
+        <g fill="var(--panel)">
+          <circle cx="70" cy="42" r="5" />
+          <circle cx="132" cy="12" r="5" />
+          <circle cx="190" cy="12" r="5" />
+          <circle cx="146" cy="42" r="5" />
+          <circle cx="218" cy="72" r="5" stroke="var(--renamed)" />
+          <circle cx="254" cy="42" r="5" />
+          <circle cx="302" cy="42" r="6" fill="currentColor" />
+        </g>
+      </svg>
+    </header>
+  );
+}
+
 export function Welcome({ onOpened, gitError }: Props) {
   const [recentVersion, setRecentVersion] = useState(0);
   const recent = useAsync(`recent:${recentVersion}`, () => commands.recentRepos());
@@ -57,7 +103,7 @@ export function Welcome({ onOpened, gitError }: Props) {
 
   return (
     <main className="welcome">
-      <h1>Trellis</h1>
+      <WelcomeHeader />
       {gitError && (
         <p className="error">
           Git cannot be used: {gitError}. Trellis needs Git for Windows 2.40 or newer.{" "}
@@ -71,16 +117,23 @@ export function Welcome({ onOpened, gitError }: Props) {
         </p>
       )}
       <div className="welcome-actions">
-        <button onClick={openFolder}>Open repository…</button>
+        <button className="primary" onClick={openFolder}>
+          <ActionIcon path="M3 18V5h7l2 3h8v3M3 19l3-8h16l-3 8Z" />
+          Open repository…
+        </button>
         <button onClick={() => setCloning((c) => !c)} aria-expanded={cloning}>
+          <ActionIcon path="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5" />
           Clone…
         </button>
-        <button onClick={initFolder}>New repository…</button>
+        <button onClick={initFolder}>
+          <ActionIcon path="M12 5v14M5 12h14" />
+          New repository…
+        </button>
       </div>
       {error && <p className="error">{error}</p>}
       {cloning && <CloneForm onOpened={onOpened} />}
 
-      <h2>Recent</h2>
+      <h2>Recent repositories</h2>
       {recent.data?.length === 0 && <p className="hint">Repositories you open appear here.</p>}
       <ul className="recent">
         {recent.data?.map((r) => (
@@ -180,7 +233,7 @@ function CloneForm({ onOpened }: Props) {
       )}
       {error && <pre className="error">{error}</pre>}
       {opId === null ? (
-        <button type="submit" disabled={!url.trim() || !dest}>
+        <button className="primary" type="submit" disabled={!url.trim() || !dest}>
           Clone
         </button>
       ) : (

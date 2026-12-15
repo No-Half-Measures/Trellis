@@ -2,7 +2,7 @@ import type { IpcError_Serialize } from "../bindings";
 
 /** Lane colors, indexed by the color numbers the graph layout assigns. */
 export const LANE_COLORS = [
-  "#3b9ede",
+  "#aa85f5",
   "#e0663a",
   "#44b37a",
   "#c75fc0",
@@ -10,7 +10,7 @@ export const LANE_COLORS = [
   "#5f7fe0",
   "#d14d6d",
   "#2fa8a0",
-  "#9a72d8",
+  "#3b9ede",
   "#8aa834",
   "#e08a3a",
   "#6b93a8",
@@ -54,7 +54,8 @@ export function initials(name: string): string {
 export function personColor(email: string): string {
   let h = 0;
   for (const ch of email.toLowerCase()) h = (h * 31 + ch.charCodeAt(0)) | 0;
-  return laneColor(Math.abs(h));
+  // Keep white initials readable even on the brightest graph colors.
+  return `color-mix(in srgb, ${laneColor(Math.abs(h))} 62%, #100e17)`;
 }
 
 export function formatSize(bytes: number): string {

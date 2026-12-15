@@ -257,8 +257,9 @@ Redo is the same in the other direction.
 ## Settings
 
 Theme, size and background fetching are in `settings.json` in the app's config
-folder. The theme is set on the window, so the title bar and native dialogs
-follow it, and the page sees it as `prefers-color-scheme`. Shortcuts and
+folder. Midnight (dark) is the default. The theme is set on the window, so
+the title bar and native dialogs follow it, and the page sees it as
+`prefers-color-scheme`. Shortcuts and
 layout choices are only used by the page and stay in its local storage.
 
 ## Updates

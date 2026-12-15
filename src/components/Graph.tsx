@@ -15,6 +15,7 @@ import { remoteName } from "../lib/repoActions";
 import type { CommitStatus, GraphRow, GraphSummary, RefLabel } from "../lib/types";
 import { useDark } from "../lib/useDark";
 import { STATE_TEXT, StatusBadge } from "./StatusBadge";
+import { ToolbarIcon } from "./ToolbarIcon";
 
 const ROW_H = 28;
 const LANE_W = 16;
@@ -442,6 +443,11 @@ function RowCells({ row, status, onOpenStatus }: RowCellsProps) {
       </span>
       <span />
       <span className="row-message" title={row.summary}>
+        {row.parentCount > 1 && (
+          <span className="merge-mark" role="img" aria-label="Merge commit" title="Merge commit">
+            <ToolbarIcon name="merge" />
+          </span>
+        )}
         {row.summary}
       </span>
       <span>

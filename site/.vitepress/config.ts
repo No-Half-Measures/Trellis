@@ -15,7 +15,7 @@ export default defineConfig({
     logo: "/icon.svg",
     nav: [
       { text: "Guide", link: "/guide/getting-started" },
-      ...(github ? [{ text: "Download", link: `${github}/releases` }] : []),
+      ...(github ? [{ text: "Download", link: `${github}/releases/latest` }] : []),
     ],
     sidebar: [
       { text: "Getting started", link: "/guide/getting-started" },

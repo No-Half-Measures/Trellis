@@ -95,7 +95,7 @@ are rough. Each phase ends with a usable build and a tagged pre-release.
 - [x] User docs site, screenshots, changelog
 - Code signing: needs a certificate, see [RELEASING.md](RELEASING.md#code-signing)
 - [x] Publish a release candidate and verify the installer
-- Publish 1.0.0 after testing the upgrade from the candidate
+- [x] Test the candidate upgrade and publish 1.0.0
 
 **Total:** roughly 6–8 months part-time.
 

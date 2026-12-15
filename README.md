@@ -1,54 +1,132 @@
-# Trellis
+<p align="center">
+  <img src="site/public/icon.svg" width="88" height="88" alt="">
+</p>
 
-An open-source desktop Git client for Windows, with a visual commit graph,
-drag-and-drop branching, interactive rebase, a 3-way merge editor and
-GitHub/GitLab pull requests.
+<h1 align="center">Trellis</h1>
 
-![The commit graph, with branches on the left and the selected commit on the right](site/public/graph.png)
+<p align="center">
+  <strong>An open-source visual Git client for Windows</strong><br>
+  Follow a branch from your first local edit to a merged pull request.
+</p>
 
-Status: **in development, not released yet.** See [docs/ROADMAP.md](docs/ROADMAP.md).
+<p align="center">
+  <a href="#run-trellis">Run Trellis</a> ·
+  <a href="site/guide/getting-started.md">User guide</a> ·
+  <a href="site/guide/shortcuts.md">Shortcuts</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a>
+</p>
 
-- [User guide](site/guide/getting-started.md)
-- [Product design](docs/DESIGN.md)
-- [Architecture](docs/ARCHITECTURE.md)
-- [Roadmap](docs/ROADMAP.md)
-- [Releasing](docs/RELEASING.md)
+![Trellis in Midnight showing the alerts branch one commit ahead of origin/alerts, two uncommitted changes, and the selected commit’s three files](site/public/graph.png)
 
-## Development
+**What would you push right now?** In the graph above, `alerts` is one commit
+ahead of `origin/alerts`. Push now and **Warn before entering the harbour**
+goes up. The two edits in **// WIP** stay on your machine.
 
-Requirements: Rust (stable), Node.js 20+, Git for Windows 2.40+, and the
-WebView2 runtime (preinstalled on Windows 11).
+Trellis puts local branches, remotes, tags, stashes and work in progress on
+one graph. Select a commit to inspect its files, open a diff or trace a line
+back to the change that introduced it.
 
-```sh
-npm install
-npm run tauri dev      # run the app
-cargo test             # Rust tests (uses the system git for fixtures)
-npm run build          # type-check and build the frontend
+## Try it on your own history
+
+- **Find the commit that changed a line.** Press <kbd>Ctrl</kbd> + <kbd>F</kbd>
+  and search for `change:retryCount` to find commits that added or removed
+  that text. Narrow the results with `author:` or `file:`.
+  [Search examples](site/guide/graph.md#search)
+- **Split a messy change into clean commits.** Open **// WIP** and stage a
+  whole file, a hunk or just the lines that belong together.
+  [Staging and committing](site/guide/changes.md)
+- **Bring branches together.** Drag one branch onto another to choose merge
+  or rebase. Drag a single commit onto a branch to cherry-pick it. Resolve
+  conflicts in a three-way editor.
+  [Branch actions](site/guide/branches.md) · [Rebase and conflicts](site/guide/rebase.md)
+- **Get a deleted branch back.** Hover over Undo to see what it will reverse,
+  then press <kbd>Ctrl</kbd> + <kbd>Z</kbd>. Trellis remembers the last 100
+  actions across restarts, including discarded changes. Pushes and fetches
+  can't be undone. [How undo works](site/guide/undo.md)
+
+## Run Trellis
+
+To build from source on **Windows 10 or 11**, you'll need
+[Git for Windows](https://git-scm.com/download/win) 2.40 or newer, Node.js
+(24 recommended), stable Rust, the Microsoft C++ Build Tools and the WebView2 runtime.
+
+Clone this repository, then run these commands from its root directory.
+
+```powershell
+npm ci
+npm run tauri dev
 ```
 
-Layout: `src/` is the React frontend, `src-tauri/` the Tauri shell,
-`crates/git-core/` the Git engine, `crates/graph/` the commit graph layout,
-`crates/hosting/` the GitHub and GitLab client and `crates/pty/` the terminal.
-`site/` is the user guide; run `npm install` and `npm run dev` there to see it.
-Passing a repository path opens it on launch, e.g.
-`target/debug/trellis.exe C:/src/repo` (with `npm run dev` serving the
-frontend for debug builds).
+Choose **Open repository**, **Clone** or **New repository**. Each repository
+opens in its own tab. Press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>P</kbd>
+to search commands, branches and files.
 
-To time the graph pipeline on a real repository:
-`cargo run --release -p git-core --example graph_bench -- <repo>`.
+### Your Git setup comes with you
+
+Trellis uses your installed Git for repository changes, so your configuration,
+hooks, credentials and signing settings still apply. Open the built-in
+terminal for shell commands, or switch between worktrees and repositories
+without leaving the app. [Worktrees, submodules and Git LFS](site/guide/advanced.md)
+
+You can work locally without an account. Connect [GitHub or GitLab](site/guide/hosting.md)
+to create and check out pull requests or merge requests and see CI results
+beside commits.
+
+## Contributing
+
+Trellis uses React and TypeScript for the interface and Rust for the Tauri
+desktop shell and Git engine. Start with the [contributing guide](CONTRIBUTING.md)
+and [architecture overview](docs/ARCHITECTURE.md).
+
+<details>
+<summary>Project layout and development commands</summary>
+
+| Directory | What lives here |
+| --- | --- |
+| `src/` | React interface and keyboard commands |
+| `src-tauri/` | Desktop window, settings and Rust commands |
+| `crates/git-core/` | Repository operations |
+| `crates/graph/` | Commit graph layout |
+| `crates/hosting/` | GitHub and GitLab integrations |
+| `crates/pty/` | Terminal sessions |
+| `site/` | VitePress user guide |
+
+```powershell
+npm run build          # Type-check and build the frontend
+cargo test --workspace # Run Rust tests using local Git fixtures
+```
+
+With `npm run dev` serving the frontend, you can open a repository directly
+in an existing debug build or benchmark the graph against its history.
+
+```powershell
+.\target\debug\trellis.exe C:\src\my-repo
+cargo run --release -p git-core --example graph_bench -- C:\src\my-repo
+```
+
+To preview the user guide, run `npm ci` and `npm run dev` in `site/`.
+
+</details>
 
 ### Browser sign-in
 
-Personal access tokens always work. To also offer signing in through the
-browser, register an OAuth app and set its client ID when building. Client IDs
-are not secret, and no client secret is needed.
+<details>
+<summary>Enable optional GitHub and GitLab OAuth sign-in in your build</summary>
 
-- `TRELLIS_GITHUB_CLIENT_ID`: a GitHub OAuth app with device flow enabled.
-- `TRELLIS_GITLAB_CLIENT_ID`: a GitLab application with the `api` scope and
-  "Confidential" turned off.
+Personal access tokens work without OAuth setup. For browser sign-in,
+register an application with the provider and set its client ID in the
+build environment. Neither flow needs a client secret.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the full check list.
+| Environment variable | Application settings |
+| --- | --- |
+| `TRELLIS_GITHUB_CLIENT_ID` | GitHub OAuth app with device flow enabled |
+| `TRELLIS_GITLAB_CLIENT_ID` | GitLab application with the `api` scope and **Confidential** turned off |
+
+</details>
+
+[Product design](docs/DESIGN.md) · [Roadmap](docs/ROADMAP.md) · [Release guide](docs/RELEASING.md)
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](LICENSE).
+Trellis is open source under the [GNU General Public License v3.0 or later](LICENSE).

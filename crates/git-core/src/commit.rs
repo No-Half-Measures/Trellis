@@ -7,7 +7,7 @@ use serde::Serialize;
 use std::path::Path;
 
 use crate::cli::Git;
-use crate::coauthor::{CoAuthor, co_authors};
+use crate::coauthor::{CoAuthor, co_authors, strip_co_authors};
 use crate::error::{Error, Result};
 use crate::lfs::Pointer;
 
@@ -129,7 +129,7 @@ pub(crate) fn commit_details(repo: &gix::Repository, oid: &str) -> Result<Commit
     let summary = message.summary().to_string();
     let body = message
         .body
-        .map(|b| b.to_string().trim().to_owned())
+        .map(|b| strip_co_authors(b.to_string().trim()))
         .unwrap_or_default();
     let parents: Vec<ObjectId> = commit.parent_ids().map(|p| p.detach()).collect();
 

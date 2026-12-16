@@ -56,7 +56,8 @@ fn head_commit_from_subdirectory() {
 fn co_authors_in_history_and_details() {
     let cli = Git::discover().unwrap();
     let dir = init(&cli);
-    let body = "Co-authored-by: Codex <noreply@openai.com>\n\
+    let body = "Update tests\n\n\
+                Co-authored-by: Codex <noreply@openai.com>\n\
                 Co-authored-by: Claude <noreply@anthropic.com>\n\
                 Co-authored-by: Codex <codex@example.org>";
     git(
@@ -71,7 +72,7 @@ fn co_authors_in_history_and_details() {
     let details = session.commit_details(&rows[0].oid).unwrap();
     assert_eq!(details.co_authors.len(), 3);
     assert_eq!(details.co_authors[0].tool, Some(AiTool::Codex));
-    assert_eq!(details.body, body);
+    assert_eq!(details.body, "Update tests");
 }
 
 #[test]

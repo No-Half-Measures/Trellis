@@ -1227,6 +1227,17 @@ export function RepoView(props: Props) {
           <CommitPanel
             sessionId={id}
             oid={selected.oid}
+            refs={(["local", "remote", "tags"] as const)
+              .flatMap((kind) =>
+                (refs.data?.[kind] ?? [])
+                  .filter((ref) => ref.target === selected.oid)
+                  .map((ref) => ({
+                    name: ref.name,
+                    kind: kind === "tags" ? ("tag" as const) : kind,
+                    isHead: ref === headBranch,
+                  })),
+              )
+              .sort((a, b) => Number(b.isHead) - Number(a.isHead))}
             openPath={file?.oid === selected.oid ? file.path : null}
             onSelectOid={(oid) => void jumpToOid(oid)}
             onOpenFile={(f, mode) =>

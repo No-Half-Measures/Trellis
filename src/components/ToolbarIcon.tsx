@@ -1,4 +1,7 @@
 const paths = {
+  commit: "M2 12h5m10 0h5M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0",
+  clipboard: "M9 5H5v17h14V5h-4M9 2h6v5H9z",
+  tag: "M3 3h9l10 10-9 9L3 12zM9 7.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0",
   undo: "M9 5 3 11l6 6M3 11h11a7 7 0 0 1 7 7",
   redo: "m15 5 6 6-6 6m6-6H10a7 7 0 0 0-7 7",
   refresh: "M21 4v6h-6m6 0a9 9 0 1 0-1 7",

@@ -958,47 +958,83 @@ pre.error {
 
 .commit-panel {
   padding: 12px 14px;
+  overflow-wrap: anywhere;
+}
+
+.commit-sha {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.commit-sha button {
+  display: flex;
+  border: 0;
+  padding: 3px;
+}
+
+.commit-panel .ref-badges {
+  flex-wrap: wrap;
+  margin-left: auto;
+  justify-content: flex-end;
+}
+
+.commit-panel .ref-badge {
+  max-width: 100%;
+  border-radius: 12px;
+  color: var(--accent);
+  background: var(--select);
+}
+
+.commit-panel .ref-badge svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
 }
 
 .commit-summary {
-  margin: 0 0 8px;
-  font-size: 15px;
+  margin: 8px 0 0;
+  font-size: 18px;
   font-weight: 600;
 }
 
 .commit-body {
-  margin: 0 0 12px;
+  margin: 8px 0 0;
   font-family: inherit;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.commit-divider {
+  margin: 12px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
 }
 
 .commit-person {
   display: flex;
   gap: 10px;
   align-items: center;
-  margin: 12px 0;
-}
-
-.commit-meta {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 4px 12px;
-  margin: 0 0 12px;
-}
-
-.commit-meta dt {
-  color: var(--muted);
-}
-
-.commit-meta dd {
-  margin: 0;
 }
 
 .files-title {
   margin: 16px 0 6px;
   font-size: 12px;
   font-weight: 600;
+}
+
+.commit-panel .files-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.commit-panel .files-title > :first-child {
+  letter-spacing: 0.06em;
 }
 
 .file-list {
@@ -1029,6 +1065,14 @@ pre.error {
   font-family: var(--mono);
   font-weight: 700;
   text-align: center;
+}
+
+.commit-panel .status {
+  height: 16px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font-size: 11px;
+  line-height: 14px;
 }
 
 .status.added {

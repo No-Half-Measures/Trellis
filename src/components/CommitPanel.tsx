@@ -4,12 +4,14 @@ import { listKeys } from "../lib/listKeys";
 import type { CommitDetails, CommitStats, FileChange, FileStat } from "../lib/types";
 import { useAsync } from "../lib/useAsync";
 import { AiToolLogo } from "./AiToolLogo";
+import { ToolbarIcon } from "./ToolbarIcon";
 
 export type FileMode = "diff" | "file" | "history" | "blame";
 
 interface Props {
   sessionId: number;
   oid: string;
+  refs: { name: string; kind: "local" | "remote" | "tag"; isHead: boolean }[];
   onSelectOid: (oid: string) => void;
   onOpenFile: (file: FileChange, mode: FileMode) => void;
   openPath: string | null;
@@ -23,7 +25,7 @@ const STATUS: Record<FileChange["status"], [string, string]> = {
   copied: ["C", "copied"],
 };
 
-export function CommitPanel({ sessionId, oid, onSelectOid, onOpenFile, openPath }: Props) {
+export function CommitPanel({ sessionId, oid, refs, onSelectOid, onOpenFile, openPath }: Props) {
   const { data, error, loading } = useAsync<CommitDetails>(`${sessionId}:${oid}`, () =>
     commands.commitDetails(sessionId, oid),
   );
@@ -47,9 +49,31 @@ export function CommitPanel({ sessionId, oid, onSelectOid, onOpenFile, openPath 
 
   return (
     <div className="commit-panel">
+      <div className="commit-sha muted">
+        <ToolbarIcon name="commit" />
+        <code>{shortOid(data.oid)}</code>
+        <button
+          title="Copy full SHA"
+          aria-label="Copy full SHA"
+          onClick={() => navigator.clipboard?.writeText(data.oid)}
+        >
+          <ToolbarIcon name="clipboard" />
+        </button>
+        {refs.length > 0 && (
+          <div className="ref-badges">
+            {refs.map(({ name, kind, isHead }) => (
+              <span key={`${kind}:${name}`} className={`ref-badge${isHead ? " head" : ""}`}>
+                <ToolbarIcon name={kind === "tag" ? "tag" : "branch"} />
+                {name}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
       <h3 className="commit-summary">{data.summary}</h3>
       {data.body && <pre className="commit-body">{data.body}</pre>}
 
+      <hr className="commit-divider" />
       <div className="commit-person">
         <span
           className="avatar large"
@@ -63,7 +87,7 @@ export function CommitPanel({ sessionId, oid, onSelectOid, onOpenFile, openPath 
             <strong>{author.name}</strong> <span className="muted">{author.email}</span>
           </div>
           <div className="muted" title={dateTitle}>
-            authored {authored}
+            Authored {authored} · {fullDate(author.time)}
             {showCommitter && " · committed"}
             {!samePerson && ` by ${committer.name}`}
             {committed !== authored && ` ${committed}`}
@@ -86,35 +110,26 @@ export function CommitPanel({ sessionId, oid, onSelectOid, onOpenFile, openPath 
         </div>
       ))}
 
-      <dl className="commit-meta">
-        <dt>Commit</dt>
-        <dd>
-          <code>{shortOid(data.oid)}</code>
-          <button
-            className="link"
-            title="Copy full SHA"
-            onClick={() => navigator.clipboard?.writeText(data.oid)}
-          >
-            copy
-          </button>
-        </dd>
-        {data.parents.length > 0 && (
-          <>
-            <dt>{data.parents.length > 1 ? "Parents" : "Parent"}</dt>
-            <dd>
-              {data.parents.map((p) => (
-                <button key={p} className="link mono" onClick={() => onSelectOid(p)}>
-                  {shortOid(p)}
-                </button>
-              ))}
-            </dd>
-          </>
-        )}
-      </dl>
+      {data.parents.length > 0 && (
+        <>
+          <hr className="commit-divider" />
+          <div className="muted">
+            {data.parents.length > 1 ? "Parents" : "Parent"}{" "}
+            {data.parents.map((p) => (
+              <button key={p} className="link mono" onClick={() => onSelectOid(p)}>
+                {shortOid(p)}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
 
+      <hr className="commit-divider" />
       <h4 className="files-title">
-        {data.files.length} changed file{data.files.length === 1 ? "" : "s"}
-        {data.parents.length > 1 && <span className="muted"> (vs. first parent)</span>}
+        <span>
+          {data.files.length} {data.files.length === 1 ? "FILE" : "FILES"} CHANGED
+          {data.parents.length > 1 && " (vs. first parent)"}
+        </span>
         {stats.data && (
           <span
             className="line-stats"

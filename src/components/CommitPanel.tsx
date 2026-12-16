@@ -62,9 +62,13 @@ export function CommitPanel({ sessionId, oid, refs, onSelectOid, onOpenFile, ope
         {refs.length > 0 && (
           <div className="ref-badges">
             {refs.map(({ name, kind, isHead }) => (
-              <span key={`${kind}:${name}`} className={`ref-badge${isHead ? " head" : ""}`}>
+              <span
+                key={`${kind}:${name}`}
+                className={`ref-badge${isHead ? " head" : ""}`}
+                title={name}
+              >
                 <ToolbarIcon name={kind === "tag" ? "tag" : "branch"} />
-                {name}
+                <span className="ref-name">{name}</span>
               </span>
             ))}
           </div>

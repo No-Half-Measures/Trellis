@@ -963,9 +963,12 @@ pre.error {
 
 .commit-sha {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
+}
+
+.commit-sha > :not(.ref-badges) {
+  flex: none;
 }
 
 .commit-sha button {
@@ -975,6 +978,8 @@ pre.error {
 }
 
 .commit-panel .ref-badges {
+  flex: 1;
+  min-width: 0;
   flex-wrap: wrap;
   margin-left: auto;
   justify-content: flex-end;
@@ -982,6 +987,7 @@ pre.error {
 
 .commit-panel .ref-badge {
   max-width: 100%;
+  min-width: 0;
   border-radius: 12px;
   color: var(--accent);
   background: var(--select);
@@ -991,6 +997,13 @@ pre.error {
   flex: none;
   width: 12px;
   height: 12px;
+}
+
+.commit-panel .ref-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 
 .commit-summary {

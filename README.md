@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/No-Half-Measures/Trellis/releases/download/v1.0.0/Trellis_1.0.0_x64-setup.exe"><img src="docs/download.svg" width="314" height="48" alt="Download Trellis 1.0.0 for Windows x64"></a>
+  <a href="https://github.com/No-Half-Measures/Trellis/releases/download/v1.2.0/Trellis_1.2.0_x64-setup.exe"><img src="docs/download.svg" width="314" height="48" alt="Download Trellis 1.2.0 for Windows x64"></a>
 </p>
 
 <p align="center">
@@ -53,8 +53,8 @@ back to the change that introduced it.
 
 **Windows 10 or 11 (x64)** · [Git for Windows](https://git-scm.com/download/win) 2.40 or newer
 
-[Download 1.0.0](https://github.com/No-Half-Measures/Trellis/releases/download/v1.0.0/Trellis_1.0.0_x64-setup.exe)
-or read the [release notes](https://github.com/No-Half-Measures/Trellis/releases/tag/v1.0.0).
+[Download 1.2.0](https://github.com/No-Half-Measures/Trellis/releases/download/v1.2.0/Trellis_1.2.0_x64-setup.exe)
+or read the [release notes](https://github.com/No-Half-Measures/Trellis/releases/tag/v1.2.0).
 The installer has no Windows publisher certificate.
 [Verify the installer](SECURITY.md#verifying-downloads) before running it.
 

@@ -37,7 +37,13 @@ export function CommitPanel({ sessionId, oid, onSelectOid, onOpenFile, openPath 
   if (loading || !data) return <p className="hint">Loading…</p>;
 
   const { author, committer } = data;
-  const sameCommitter = author.email === committer.email && author.time === committer.time;
+  const samePerson = author.email.toLowerCase() === committer.email.toLowerCase();
+  const authored = relativeTime(author.time);
+  const committed = relativeTime(committer.time);
+  const showCommitter = !samePerson || committed !== authored;
+  const dateTitle = showCommitter
+    ? `Authored ${fullDate(author.time)}\nCommitted ${fullDate(committer.time)}`
+    : fullDate(author.time);
 
   return (
     <div className="commit-panel">
@@ -56,9 +62,11 @@ export function CommitPanel({ sessionId, oid, onSelectOid, onOpenFile, openPath 
           <div>
             <strong>{author.name}</strong> <span className="muted">{author.email}</span>
           </div>
-          <div className="muted" title={fullDate(author.time)}>
-            authored {relativeTime(author.time)}
-            {!sameCommitter && ` · committed by ${committer.name} ${relativeTime(committer.time)}`}
+          <div className="muted" title={dateTitle}>
+            authored {authored}
+            {showCommitter && " · committed"}
+            {!samePerson && ` by ${committer.name}`}
+            {committed !== authored && ` ${committed}`}
           </div>
         </div>
       </div>

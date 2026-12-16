@@ -100,12 +100,30 @@ function buildTree(items: BranchRef[]): TreeNode[] {
   return root.children;
 }
 
+const WORKTREE_FOLDER = "local/worktrees";
+
+function worktreeDetail(w: Worktree) {
+  if (w.missing) return "missing";
+  if (w.bare) return "bare";
+  if (!w.branch) return w.head?.slice(0, 7);
+  const folder = folderName(w.path);
+  return w.branch.includes(folder) ? "" : folder;
+}
+
 export function Sidebar(props: Props) {
   const { refs, remotes, options, onOptions, onJump, onStash, onRefMenu, onCheckout, busy } = props;
   const [filter, setFilter] = useState("");
-  const [closed, setClosed] = useState(() => new Set<string>());
+  const [closed, setClosed] = useState(() => new Set([WORKTREE_FOLDER]));
   const f = filter.toLowerCase();
   const match = (r: BranchRef) => r.name.toLowerCase().includes(f);
+  const local: BranchRef[] = [];
+  const inWorktrees = new Map<BranchRef, string>();
+  for (const r of refs.local.filter(match)) {
+    const w = props.worktrees.find((w) => !w.current && w.branch === r.name);
+    if (w) inWorktrees.set(r, w.path);
+    else local.push(r);
+  }
+  const worktreesOpen = f !== "" || !closed.has(WORKTREE_FOLDER);
 
   const toggle = (key: string) =>
     setClosed((s) => {
@@ -150,8 +168,7 @@ export function Sidebar(props: Props) {
       const hidden = options.hiddenRefs.includes(r.fullName);
       const solo = options.soloRefs.includes(r.fullName);
       const head = section === "local" && r.name === refs.headBranch;
-      const elsewhere =
-        section === "local" && props.worktrees.find((w) => !w.current && w.branch === r.name);
+      const worktreePath = inWorktrees.get(r);
       const drag =
         section === "tag"
           ? {}
@@ -182,12 +199,13 @@ export function Sidebar(props: Props) {
             e.preventDefault();
             onRefMenu(section, r, e.clientX, e.clientY);
           }}
-          title={
-            r.upstream
-              ? `${r.fullName}
-Tracking ${r.upstream.name}${r.upstream.gone ? " (gone)" : ""}`
-              : r.fullName
-          }
+          title={[
+            r.fullName,
+            r.upstream && `Tracking ${r.upstream.name}${r.upstream.gone ? " (gone)" : ""}`,
+            worktreePath && `Checked out in ${worktreePath}`,
+          ]
+            .filter(Boolean)
+            .join("\n")}
         >
           <RowName>
             {head && (
@@ -197,11 +215,6 @@ Tracking ${r.upstream.name}${r.upstream.gone ? " (gone)" : ""}`
             )}
             {node.name}
           </RowName>
-          {elsewhere && (
-            <span className="tracking muted" title={`Checked out in ${elsewhere.path}`}>
-              ⧉
-            </span>
-          )}
           {r.upstream && <Tracking upstream={r.upstream} />}
           <span className="tree-actions">
             <button
@@ -337,7 +350,30 @@ Tracking ${r.upstream.name}${r.upstream.gone ? " (gone)" : ""}`
           "local",
           "Local",
           refs.local.length,
-          renderTree(buildTree(refs.local.filter(match)), "local", 0),
+          <>
+            {renderTree(buildTree(local), "local", 0)}
+            {inWorktrees.size > 0 && (
+              <div>
+                <button
+                  className="tree-folder"
+                  tabIndex={-1}
+                  aria-expanded={worktreesOpen}
+                  style={{ paddingLeft: 8 }}
+                  onClick={() => toggle(WORKTREE_FOLDER)}
+                >
+                  <span className="chevron" aria-hidden>
+                    {worktreesOpen ? "▾" : "▸"}
+                  </span>
+                  In worktrees
+                  <span className="count muted" style={{ marginLeft: "auto" }}>
+                    {inWorktrees.size}
+                  </span>
+                </button>
+                {worktreesOpen &&
+                  renderTree(buildTree([...inWorktrees.keys()]), "local", 1, WORKTREE_FOLDER)}
+              </div>
+            )}
+          </>,
         )}
         {section(
           "remote",
@@ -488,14 +524,10 @@ Tracking ${r.upstream.name}${r.upstream.gone ? " (gone)" : ""}`
                       ✓{" "}
                     </span>
                   )}
-                  {folderName(w.path)}
+                  {w.branch ?? folderName(w.path)}
                 </RowName>
                 <span className="tracking muted">
-                  {w.missing
-                    ? "missing"
-                    : w.bare
-                      ? "bare"
-                      : (w.branch ?? w.head?.slice(0, 7) ?? "")}
+                  {worktreeDetail(w)}
                   {w.locked !== null && " 🔒"}
                 </span>
               </div>

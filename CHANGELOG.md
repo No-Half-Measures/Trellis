@@ -3,10 +3,19 @@
 Each version has a section named after it, which becomes the text of its
 release and of the update notice in the app.
 
-## Unreleased
+## 1.2.0
 
 You can drag tabs to reorder them or move them with Ctrl+Shift+PageUp/PageDown,
 and Trellis remembers the order the next time you open it.
+
+Commits written with an AI tool such as Claude, Copilot or Codex show the
+tool's logo on the graph, and the commit panel lists every co-author. The
+commit panel has a cleaner layout, with the SHA and branches at the top and
+lines between its sections. It also no longer repeats the author and time
+after an amend or rebase.
+
+Branches checked out in another worktree now sit in their own "In worktrees"
+folder in the sidebar.
 
 ## 1.1.0
 

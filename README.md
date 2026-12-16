@@ -21,7 +21,7 @@
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-![Trellis in Midnight showing the alerts branch one commit ahead of origin/alerts, two uncommitted changes, and the selected commit’s three files](site/public/graph.png)
+![Trellis in Midnight with three repository tabs open, showing the alerts branch one commit ahead of origin/alerts, AI tool logos on commit authors, a night-mode branch in another worktree, and the selected commit’s Claude, Codex and Gemini co-authors](site/public/graph.png)
 
 **What would you push right now?** In the graph above, `alerts` is one commit
 ahead of `origin/alerts`. Push now and **Warn before entering the harbour**

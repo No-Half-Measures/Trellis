@@ -14,6 +14,7 @@ import { dropHandlers, startDrag, type DragItem, type DropTarget } from "../lib/
 import { remoteName } from "../lib/repoActions";
 import type { CommitStatus, GraphRow, GraphSummary, RefLabel } from "../lib/types";
 import { useDark } from "../lib/useDark";
+import { AiToolLogo, aiToolLabel } from "./AiToolLogo";
 import { STATE_TEXT, StatusBadge } from "./StatusBadge";
 import { ToolbarIcon } from "./ToolbarIcon";
 
@@ -422,12 +423,16 @@ export function Graph(props: Props) {
 const columns = (graphW: number) =>
   `${REFS_W}px ${graphW}px minmax(120px, 1fr) 18px minmax(28px, 130px) minmax(50px, 76px) minmax(0, 64px)`;
 
+const coAuthorLabel = (row: GraphRow) =>
+  row.aiTools.length ? `co-authored with ${row.aiTools.map(aiToolLabel).join(", ")}` : "";
+
 /** What a screen reader says for a commit. */
 const rowLabel = (row: GraphRow, status: CommitStatus | undefined) =>
   [
     row.summary,
     row.refs.map((r) => r.name).join(", "),
     row.authorName,
+    coAuthorLabel(row),
     relativeTime(row.time),
     status && STATE_TEXT[status.state],
   ]
@@ -441,13 +446,18 @@ interface RowCellsProps {
 }
 
 function RowCells({ row, status, onOpenStatus }: RowCellsProps) {
+  const coAuthors = coAuthorLabel(row);
+  const author = `${row.authorName} <${row.authorEmail}>`;
   return (
     <>
       <span className="row-refs">
         <RefBadges refs={row.refs} color={laneColor(row.color)} />
       </span>
       <span />
-      <span className="row-message" title={row.summary}>
+      <span
+        className="row-message"
+        title={coAuthors ? `${row.summary}\n${coAuthors}` : row.summary}
+      >
         {row.parentCount > 1 && (
           <span className="merge-mark" role="img" aria-label="Merge commit" title="Merge commit">
             <ToolbarIcon name="merge" />
@@ -458,9 +468,10 @@ function RowCells({ row, status, onOpenStatus }: RowCellsProps) {
       <span>
         <StatusBadge status={status} onOpen={onOpenStatus} />
       </span>
-      <span className="row-author" title={`${row.authorName} <${row.authorEmail}>`}>
+      <span className="row-author" title={coAuthors ? `${author}\n${coAuthors}` : author}>
         <span className="avatar" style={{ background: personColor(row.authorEmail) }}>
           {initials(row.authorName)}
+          {row.aiTools[0] && <AiToolLogo tool={row.aiTools[0]} size={11} />}
         </span>
         {row.authorName}
       </span>

@@ -5,6 +5,7 @@
 
 mod branch;
 mod cli;
+mod coauthor;
 mod commit;
 mod conflict;
 mod error;
@@ -28,6 +29,7 @@ mod worktrees;
 
 pub use branch::CheckoutTarget;
 pub use cli::{Cancel, Git, GitVersion, Helper, MIN_GIT_VERSION, Progress};
+pub use coauthor::{AiTool, CoAuthor};
 pub use commit::{
     BlobContent, ChangeStatus, CommitDetails, CommitStats, FileChange, FileDiff, FileStat,
     Signature,

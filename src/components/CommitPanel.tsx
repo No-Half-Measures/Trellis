@@ -3,6 +3,7 @@ import { fullDate, initials, personColor, relativeTime, shortOid, splitPath } fr
 import { listKeys } from "../lib/listKeys";
 import type { CommitDetails, CommitStats, FileChange, FileStat } from "../lib/types";
 import { useAsync } from "../lib/useAsync";
+import { AiToolLogo } from "./AiToolLogo";
 
 export type FileMode = "diff" | "file" | "history" | "blame";
 
@@ -61,6 +62,21 @@ export function CommitPanel({ sessionId, oid, onSelectOid, onOpenFile, openPath 
           </div>
         </div>
       </div>
+
+      {data.coAuthors.map(({ name, email, tool }) => (
+        <div className="commit-coauthor" key={email}>
+          {tool ? (
+            <AiToolLogo tool={tool} size={14} />
+          ) : (
+            <span className="avatar" aria-hidden style={{ background: personColor(email) }}>
+              {initials(name)}
+            </span>
+          )}
+          <span>
+            Co-authored by <strong>{name}</strong> <span className="muted">{email}</span>
+          </span>
+        </div>
+      ))}
 
       <dl className="commit-meta">
         <dt>Commit</dt>

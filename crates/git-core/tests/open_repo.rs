@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use git_core::{Git, open_repo};
+use git_core::{AiTool, Git, GraphOptions, Session, open_repo};
 
 fn git(git: &Git, dir: &Path, args: &[&str]) -> String {
     let out = git.run(dir, args).expect("git command");
@@ -50,6 +50,28 @@ fn head_commit_from_subdirectory() {
     let summary = open_repo(&dir.path().join("sub")).unwrap();
     assert_eq!(summary.head.oid.as_deref(), Some(oid.as_str()));
     assert_eq!(summary.head.summary.as_deref(), Some("First commit"));
+}
+
+#[test]
+fn co_authors_in_history_and_details() {
+    let cli = Git::discover().unwrap();
+    let dir = init(&cli);
+    let body = "Co-authored-by: Codex <noreply@openai.com>\n\
+                Co-authored-by: Claude <noreply@anthropic.com>\n\
+                Co-authored-by: Codex <codex@example.org>";
+    git(
+        &cli,
+        dir.path(),
+        &["commit", "-q", "--allow-empty", "-m", "Subject", "-m", body],
+    );
+    let (session, _) = Session::open(cli, dir.path()).unwrap();
+    session.load_graph(&GraphOptions::default()).unwrap();
+    let rows = session.graph_rows(0, 1).unwrap();
+    assert_eq!(rows[0].ai_tools, [AiTool::Codex, AiTool::Claude]);
+    let details = session.commit_details(&rows[0].oid).unwrap();
+    assert_eq!(details.co_authors.len(), 3);
+    assert_eq!(details.co_authors[0].tool, Some(AiTool::Codex));
+    assert_eq!(details.body, body);
 }
 
 #[test]

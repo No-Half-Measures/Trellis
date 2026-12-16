@@ -158,6 +158,8 @@ export type Account = {
 	login: string,
 };
 
+export type AiTool = "claude" | "copilot" | "codex" | "gemini" | "cursor" | "aider" | "devin" | "jules";
+
 export type AppInfo = {
 	version: string,
 	/**  Whether this build can update itself. */
@@ -241,12 +243,27 @@ export type CheckoutTarget =
 /**  Any commit, leaving HEAD detached. */
 { kind: "detached"; oid: string };
 
+export type CoAuthor = CoAuthor_Serialize | CoAuthor_Deserialize;
+
+export type CoAuthor_Deserialize = {
+	name: string,
+	email: string,
+	tool?: AiTool | null,
+};
+
+export type CoAuthor_Serialize = {
+	name: string,
+	email: string,
+	tool: AiTool | null,
+};
+
 export type CommitDetails = CommitDetails_Serialize | CommitDetails_Deserialize;
 
 export type CommitDetails_Deserialize = {
 	oid: string,
 	parents: string[],
 	author: Signature,
+	coAuthors: CoAuthor_Deserialize[],
 	committer: Signature,
 	summary: string,
 	body: string,
@@ -258,6 +275,7 @@ export type CommitDetails_Serialize = {
 	oid: string,
 	parents: string[],
 	author: Signature,
+	coAuthors: CoAuthor_Serialize[],
 	committer: Signature,
 	summary: string,
 	body: string,
@@ -512,6 +530,7 @@ export type GraphRow = {
 	summary: string,
 	authorName: string,
 	authorEmail: string,
+	aiTools: AiTool[],
 	/**  Seconds since the Unix epoch. */
 	time: number,
 	parentCount: number,

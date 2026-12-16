@@ -1,11 +1,13 @@
 use base64::Engine;
 use gix::ObjectId;
+use gix::bstr::ByteSlice;
 use gix::object::tree::diff::ChangeDetached;
 use serde::Serialize;
 
 use std::path::Path;
 
 use crate::cli::Git;
+use crate::coauthor::{CoAuthor, co_authors};
 use crate::error::{Error, Result};
 use crate::lfs::Pointer;
 
@@ -26,6 +28,7 @@ pub struct CommitDetails {
     pub oid: String,
     pub parents: Vec<String>,
     pub author: Signature,
+    pub co_authors: Vec<CoAuthor>,
     pub committer: Signature,
     pub summary: String,
     pub body: String,
@@ -121,7 +124,8 @@ pub(crate) fn parse_oid(oid: &str) -> Result<ObjectId> {
 
 pub(crate) fn commit_details(repo: &gix::Repository, oid: &str) -> Result<CommitDetails> {
     let commit = repo.find_commit(parse_oid(oid)?).map_err(Error::gix)?;
-    let message = commit.message().map_err(Error::gix)?;
+    let raw = commit.message_raw().map_err(Error::gix)?;
+    let message = gix::objs::commit::MessageRef::from_bytes(raw);
     let summary = message.summary().to_string();
     let body = message
         .body
@@ -192,6 +196,7 @@ pub(crate) fn commit_details(repo: &gix::Repository, oid: &str) -> Result<Commit
         oid: commit.id.to_string(),
         parents: parents.iter().map(ToString::to_string).collect(),
         author: signature(commit.author().map_err(Error::gix)?),
+        co_authors: co_authors(&raw.to_str_lossy()),
         committer: signature(commit.committer().map_err(Error::gix)?),
         summary,
         body,

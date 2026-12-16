@@ -2,7 +2,16 @@ import type { Channel } from "@tauri-apps/api/core";
 import type * as B from "../bindings";
 
 // Commands return the `_Serialize` shapes; re-export them under plain names.
-export type { Blame, BlobContent, FileDiff, GraphRow, RecentRepo, RefLabel } from "../bindings";
+export type {
+  AiTool,
+  Blame,
+  BlobContent,
+  FileDiff,
+  GraphRow,
+  RecentRepo,
+  RefLabel,
+} from "../bindings";
+export type CoAuthor = B.CoAuthor_Serialize;
 export type OpenedRepo = B.OpenedRepo_Serialize;
 export type RefList = B.RefList_Serialize;
 export type BranchRef = B.BranchRef;

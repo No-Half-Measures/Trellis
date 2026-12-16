@@ -4,10 +4,12 @@ use std::path::Path;
 use std::process::Stdio;
 
 use gix::ObjectId;
+use gix::bstr::ByteSlice;
 use gix::revision::walk::Sorting;
 use serde::{Deserialize, Serialize};
 
 use crate::cli::Git;
+use crate::coauthor::{AiTool, co_authors};
 use crate::error::{Error, Result};
 use crate::refs::ResolvedRefs;
 
@@ -69,6 +71,7 @@ pub struct GraphRow {
     pub summary: String,
     pub author_name: String,
     pub author_email: String,
+    pub ai_tools: Vec<AiTool>,
     /// Seconds since the Unix epoch.
     #[specta(type = i32)]
     pub time: i64,
@@ -259,7 +262,19 @@ impl CommitGraph {
                 let oid = self.oids[row];
                 let commit = repo.find_commit(oid).map_err(Error::gix)?;
                 let author = commit.author().map_err(Error::gix)?.trim();
-                let summary = commit.message().map_err(Error::gix)?.summary().to_string();
+                let message = commit.message_raw().map_err(Error::gix)?;
+                let summary = gix::objs::commit::MessageRef::from_bytes(message)
+                    .summary()
+                    .to_string();
+                let mut ai_tools = Vec::new();
+                for tool in co_authors(&message.to_str_lossy())
+                    .into_iter()
+                    .filter_map(|a| a.tool)
+                {
+                    if !ai_tools.contains(&tool) {
+                        ai_tools.push(tool);
+                    }
+                }
                 let node = self.layout.node(row);
                 Ok(GraphRow {
                     row: row as u32,
@@ -267,6 +282,7 @@ impl CommitGraph {
                     summary,
                     author_name: author.name.to_string(),
                     author_email: author.email.to_string(),
+                    ai_tools,
                     time: author.seconds(),
                     parent_count: self.parent_counts[row],
                     col: node.col,

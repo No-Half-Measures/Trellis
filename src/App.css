@@ -890,6 +890,7 @@ pre.error {
   display: flex;
   align-items: center;
   gap: 6px;
+  height: 100%;
 }
 
 .row-date,
@@ -898,6 +899,7 @@ pre.error {
 }
 
 .avatar {
+  position: relative;
   display: inline-grid;
   place-items: center;
   flex: none;
@@ -913,6 +915,35 @@ pre.error {
   width: 32px;
   height: 32px;
   font-size: 12px;
+}
+
+.ai-tool-logo {
+  flex: none;
+  border-radius: 50%;
+  background: light-dark(var(--panel), var(--text));
+  color: light-dark(var(--muted), var(--panel));
+}
+
+.avatar .ai-tool-logo {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  box-shadow: 0 0 0 1px var(--panel);
+  pointer-events: none;
+}
+
+.commit-coauthor {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+
+.commit-coauthor .avatar {
+  width: 14px;
+  height: 14px;
+  font-size: 7px;
 }
 
 /* Details */

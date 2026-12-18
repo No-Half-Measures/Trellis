@@ -1512,9 +1512,21 @@ p.small {
 
 .working-lists .files-title {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   min-height: 24px;
   margin: 12px 0 4px;
+}
+
+.working-lists .file-list {
+  user-select: none;
+}
+
+.working-lists .bulk-actions {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel-2);
 }
 
 .title-actions {

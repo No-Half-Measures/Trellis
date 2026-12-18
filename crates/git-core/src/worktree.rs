@@ -16,6 +16,10 @@ fn has_head(git: &Git, dir: &Path) -> bool {
 }
 
 fn with_paths<'a>(mut args: Vec<&'a str>, paths: &'a [String]) -> Vec<&'a str> {
+    // Status rows name exact files, even when a name contains glob characters.
+    if !paths.is_empty() {
+        args.insert(0, "--literal-pathspecs");
+    }
     args.push("--");
     args.extend(paths.iter().map(String::as_str));
     args

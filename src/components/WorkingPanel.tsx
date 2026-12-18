@@ -1,4 +1,4 @@
-import { useImperativeHandle, useState, type Ref } from "react";
+import { useImperativeHandle, useState, type MouseEvent, type Ref } from "react";
 import { commands } from "../bindings";
 import { shortOid, splitPath } from "../lib/format";
 import { listKeys } from "../lib/listKeys";
@@ -41,7 +41,7 @@ interface Props {
   /** Checks out the commit recorded for a submodule; git cannot discard or stash the move. */
   onResetSubmodule: (path: string) => void;
   open: WorkingFile | null;
-  onOpen: (file: WorkingFile) => void;
+  onOpen: (file: WorkingFile | null) => void;
   onCommitted: (oid: string) => void;
 }
 
@@ -58,6 +58,47 @@ export function WorkingPanel(props: Props) {
   const [loaded, setLoaded] = useState<string | null>(null);
 
   const { staged, unstaged, conflicted } = status;
+  const [selection, setSelection] = useState<{
+    preview: WorkingFile;
+    anchor: string;
+    paths: Set<string>;
+  } | null>(null);
+  // Closing the diff or opening another file outside this list ends the selection.
+  const paths = selection?.preview === open ? selection.paths : new Set(open ? [open.path] : []);
+  const selectedFiles = open ? status[open.side].filter((f) => paths.has(f.path)) : [];
+  const bulkSide = selectedFiles.length > 1 ? open?.side : undefined;
+  const hasSubmodule = selectedFiles.some((f) => f.submodule);
+  if (selection && selection.preview !== open) {
+    setSelection(null);
+  } else if (selection && selectedFiles.length !== paths.size) {
+    // Keep surviving selections across refreshes without reselecting paths that reappear.
+    setSelection({ ...selection, paths: new Set(selectedFiles.map((f) => f.path)) });
+  }
+
+  const selectFile = (e: MouseEvent, side: DiffSide, i: number) => {
+    const files = status[side];
+    const file = files[i];
+    const sameSide = open?.side === side;
+    const toggle = sameSide && (e.ctrlKey || e.metaKey);
+    const anchor = sameSide ? (selection?.anchor ?? open.path) : null;
+    const start = files.findIndex((f) => f.path === anchor);
+    const range = e.shiftKey && start >= 0;
+    const next = new Set(toggle ? paths : []);
+    if (range) {
+      for (const f of files.slice(Math.min(start, i), Math.max(start, i) + 1)) next.add(f.path);
+    } else if (!next.delete(file.path)) {
+      next.add(file.path);
+    }
+    const focus = next.has(file.path) ? file : selectedFiles.find((f) => next.has(f.path));
+    if (!focus) {
+      setSelection(null);
+      onOpen(null);
+      return;
+    }
+    const preview: WorkingFile = { path: focus.path, oldPath: focus.oldPath, side };
+    setSelection({ preview, anchor: range ? files[start].path : focus.path, paths: next });
+    onOpen(preview);
+  };
   const discardable = unstaged.filter((f) => !f.submodule);
   const message = body.trim() ? `${summary.trim()}\n\n${body.trimEnd()}` : summary.trim();
   const longLines = body.split("\n").filter((l) => l.length > BODY_WIDTH).length;
@@ -107,21 +148,41 @@ export function WorkingPanel(props: Props) {
   const shortcuts = useShortcuts();
 
   const stage = (paths: string[]) => run("Staging", () => commands.stageFiles(sessionId, paths));
-  const unstage = (paths: string[]) =>
-    run("Unstaging", () => commands.unstageFiles(sessionId, paths));
+  const unstage = (files: StatusFile[]) =>
+    run("Unstaging", () =>
+      commands.unstageFiles(
+        sessionId,
+        files.flatMap((f) => (f.oldPath ? [f.path, f.oldPath] : [f.path])),
+      ),
+    );
   const discard = (files: StatusFile[]) =>
     run("Discarding", () => commands.discardFiles(sessionId, files));
+
+  const stash = (files: StatusFile[]) =>
+    run(
+      "Stashing",
+      () =>
+        commands.stashPush(sessionId, {
+          paths: files.map((f) => f.path),
+          includeUntracked: files.some((f) => f.status === "untracked"),
+        }),
+      { refs: true },
+    );
 
   const fileRow = (f: StatusFile, side: DiffSide, i: number, actions: React.ReactNode) => {
     const [dir, name] = splitPath(f.path);
     const [letter, cls] = STATUS[f.status];
-    const selected = open?.path === f.path && open.side === side;
+    const current = open?.path === f.path && open.side === side;
+    const selectable = f.status !== "conflicted";
+    const selected = selectable ? open?.side === side && paths.has(f.path) : current;
     return (
       <li
         key={f.path}
         className={selected ? "selected" : undefined}
         title={f.oldPath ? `${f.oldPath} → ${f.path}` : f.path}
-        onClick={() => onOpen({ path: f.path, oldPath: f.oldPath, side })}
+        onClick={(e) =>
+          selectable ? selectFile(e, side, i) : onOpen({ path: f.path, oldPath: f.oldPath, side })
+        }
       >
         <span className={`status ${cls}`} title={f.status} role="img" aria-label={f.status}>
           {letter}
@@ -129,16 +190,19 @@ export function WorkingPanel(props: Props) {
         <button
           className="row-button file-path"
           tabIndex={i === 0 ? 0 : -1}
-          aria-current={selected || undefined}
+          aria-current={current || undefined}
+          aria-pressed={selectable ? selected : undefined}
         >
           <bdi>
             <span className="muted">{dir}</span>
             {name}
           </bdi>
         </button>
-        <span className="file-actions" onClick={(e) => e.stopPropagation()}>
-          {actions}
-        </span>
+        {!(selectable && bulkSide === side) && (
+          <span className="file-actions" onClick={(e) => e.stopPropagation()}>
+            {actions}
+          </span>
+        )}
       </li>
     );
   };
@@ -170,19 +234,37 @@ export function WorkingPanel(props: Props) {
         )}
 
         <section>
-          <h4 className="files-title">
-            Unstaged ({unstaged.length})
-            <span className="title-actions">
-              <button
-                disabled={busy || discardable.length === 0}
-                onClick={() => void discard(discardable)}
+          <h4 className={bulkSide === "unstaged" ? "files-title bulk-actions" : "files-title"}>
+            Unstaged (
+            {bulkSide === "unstaged" ? `${selectedFiles.length} selected` : unstaged.length})
+            {bulkSide === "unstaged" ? (
+              <span
+                className="title-actions"
+                title={hasSubmodule ? "Submodule changes can only be staged or reset" : undefined}
               >
-                Discard all
-              </button>
-              <button disabled={busy || unstaged.length === 0} onClick={() => stage([])}>
-                Stage all
-              </button>
-            </span>
+                <button disabled={busy || hasSubmodule} onClick={() => stash(selectedFiles)}>
+                  Stash
+                </button>
+                <button disabled={busy || hasSubmodule} onClick={() => discard(selectedFiles)}>
+                  Discard
+                </button>
+                <button disabled={busy} onClick={() => stage(selectedFiles.map((f) => f.path))}>
+                  Stage
+                </button>
+              </span>
+            ) : (
+              <span className="title-actions">
+                <button
+                  disabled={busy || discardable.length === 0}
+                  onClick={() => void discard(discardable)}
+                >
+                  Discard all
+                </button>
+                <button disabled={busy || unstaged.length === 0} onClick={() => stage([])}>
+                  Stage all
+                </button>
+              </span>
+            )}
           </h4>
           {unstaged.length === 0 && <p className="muted small">No unstaged changes.</p>}
           <ul className="file-list" onKeyDown={listKeys(".file-path")}>
@@ -213,21 +295,7 @@ export function WorkingPanel(props: Props) {
                     </button>
                   ) : (
                     <>
-                      <button
-                        disabled={busy}
-                        title="Stash this file"
-                        onClick={() =>
-                          run(
-                            "Stashing",
-                            () =>
-                              commands.stashPush(sessionId, {
-                                paths: [f.path],
-                                includeUntracked: f.status === "untracked",
-                              }),
-                            { refs: true },
-                          )
-                        }
-                      >
+                      <button disabled={busy} title="Stash this file" onClick={() => stash([f])}>
                         Stash
                       </button>
                       <button disabled={busy} onClick={() => void discard([f])}>
@@ -245,11 +313,14 @@ export function WorkingPanel(props: Props) {
         </section>
 
         <section>
-          <h4 className="files-title">
-            Staged ({staged.length})
+          <h4 className={bulkSide === "staged" ? "files-title bulk-actions" : "files-title"}>
+            Staged ({bulkSide === "staged" ? `${selectedFiles.length} selected` : staged.length})
             <span className="title-actions">
-              <button disabled={busy || staged.length === 0} onClick={() => unstage([])}>
-                Unstage all
+              <button
+                disabled={busy || staged.length === 0}
+                onClick={() => unstage(bulkSide === "staged" ? selectedFiles : [])}
+              >
+                {bulkSide === "staged" ? "Unstage" : "Unstage all"}
               </button>
             </span>
           </h4>
@@ -260,10 +331,7 @@ export function WorkingPanel(props: Props) {
                 f,
                 "staged",
                 i,
-                <button
-                  disabled={busy}
-                  onClick={() => unstage(f.oldPath ? [f.path, f.oldPath] : [f.path])}
-                >
+                <button disabled={busy} onClick={() => unstage([f])}>
                   Unstage
                 </button>,
               ),

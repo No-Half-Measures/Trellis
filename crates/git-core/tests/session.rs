@@ -521,6 +521,41 @@ mod working_tree {
     }
 
     #[test]
+    fn bulk_actions_only_touch_selected_paths() {
+        let f = Fixture::new();
+        f.commit("[a].txt", "original\n", "first");
+        f.commit("a.txt", "original\n", "second");
+        f.write("a.txt", "keep\n");
+        f.write("[a].txt", "changed\n");
+        f.write("new.txt", "new\n");
+        let s = f.session();
+        let paths = vec!["[a].txt".into(), "new.txt".into()];
+        s.stage(&paths).unwrap();
+        let status = s.status().unwrap();
+        assert_eq!(status.staged.len(), 2);
+        assert_eq!(status.unstaged[0].path, "a.txt");
+        s.unstage(&paths).unwrap();
+        s.stash_push(&StashOptions {
+            message: None,
+            include_untracked: true,
+            paths: paths.clone(),
+        })
+        .unwrap();
+        assert_eq!(lines(&f, "a.txt"), "keep\n");
+        assert_eq!(lines(&f, "[a].txt"), "original\n");
+        assert!(!f.path().join("new.txt").exists());
+        let oid = s.refs().unwrap().stashes[0].oid.clone();
+        s.stash_action(0, &oid, StashAction::Pop).unwrap();
+        let mut selected = s.status().unwrap().unstaged;
+        selected.retain(|file| paths.contains(&file.path));
+        assert_eq!(selected.len(), 2);
+        s.discard(&selected).unwrap();
+        assert_eq!(lines(&f, "a.txt"), "keep\n");
+        assert_eq!(lines(&f, "[a].txt"), "original\n");
+        assert!(!f.path().join("new.txt").exists());
+    }
+
+    #[test]
     fn unstage_in_unborn_repo() {
         let f = Fixture::new();
         f.write("a.txt", "a\n");

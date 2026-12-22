@@ -9,6 +9,7 @@ use notify_debouncer_mini::{DebounceEventResult, DebouncedEventBatch, Debouncer,
 use serde::Serialize;
 
 use crate::error::{Error, Result};
+use crate::undo;
 
 const DEBOUNCE: Duration = Duration::from_millis(250);
 
@@ -165,7 +166,11 @@ fn any_not_ignored(repo: &gix::ThreadSafeRepository, paths: &[PathBuf]) -> bool 
 
 fn classify_git_path(rel: &Path) -> RepoChange {
     let name = rel.to_string_lossy().replace('\\', "/");
-    if name.ends_with(".lock") || name.starts_with("objects/") || name.starts_with("logs/") {
+    if name.ends_with(".lock")
+        || name.starts_with("objects/")
+        || name.starts_with("logs/")
+        || name.starts_with(undo::REF_PREFIX)
+    {
         return RepoChange::default();
     }
     let first = name.split('/').next().unwrap_or("");
@@ -217,6 +222,7 @@ mod tests {
         assert!(c("index").worktree);
         assert!(c("refs/heads/main").refs);
         assert!(c("HEAD").refs);
+        assert!(!c("refs/trellis/undo/1/index").any());
         assert!(!c("index.lock").any());
         assert!(!c("objects/ab/cdef").any());
         assert!(!c("logs/HEAD").any());

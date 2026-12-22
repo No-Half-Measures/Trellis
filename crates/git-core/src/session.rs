@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, TryLockError};
 
 use crate::branch::{self, CheckoutTarget};
@@ -30,7 +31,9 @@ pub struct Session {
     repo: gix::ThreadSafeRepository,
     git: Git,
     dir: PathBuf,
-    graph: RwLock<Option<Arc<CommitGraph>>>,
+    /// The newest graph and its generation.
+    graph: RwLock<Option<(u32, Arc<CommitGraph>)>>,
+    graph_loads: AtomicU32,
     /// Held by every mutating operation so they run one at a time.
     write: Mutex<()>,
     /// See [`Session::filtered`].
@@ -53,6 +56,7 @@ impl Session {
             git: git.detached(),
             dir,
             graph: RwLock::new(None),
+            graph_loads: AtomicU32::new(0),
             write: Mutex::new(()),
             filter: Mutex::new(()),
             pending: Mutex::new(None),
@@ -103,7 +107,8 @@ impl Session {
         self.graph
             .read()
             .expect("graph lock")
-            .clone()
+            .as_ref()
+            .map(|(_, graph)| graph.clone())
             .ok_or_else(|| Error::Gix("graph is not loaded".into()))
     }
 
@@ -111,13 +116,23 @@ impl Session {
         Ok(refs::resolve_refs(&self.repo(), &self.git, &self.dir)?.list)
     }
 
+    /// See [`refs::refs_state`].
+    pub fn refs_state(&self) -> Result<String> {
+        refs::refs_state(&self.repo())
+    }
+
     /// Re-reads refs and rebuilds the graph.
     pub fn load_graph(&self, opts: &GraphOptions) -> Result<GraphSummary> {
+        let generation = self.graph_loads.fetch_add(1, Ordering::Relaxed) + 1;
         let repo = self.repo();
         let refs = refs::resolve_refs(&repo, &self.git, &self.dir)?;
         let graph = CommitGraph::load(&repo, &refs, opts)?;
-        let summary = graph.summary();
-        *self.graph.write().expect("graph lock") = Some(Arc::new(graph));
+        let summary = graph.summary(generation);
+        let mut current = self.graph.write().expect("graph lock");
+        // A slow load must not replace the graph of one that started later.
+        if current.as_ref().is_none_or(|(g, _)| *g < generation) {
+            *current = Some((generation, Arc::new(graph)));
+        }
         Ok(summary)
     }
 

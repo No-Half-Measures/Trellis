@@ -597,6 +597,7 @@ macro_rules! session_command {
 }
 
 session_command!(refs() -> RefList, |s| s.refs());
+session_command!(refs_state() -> String, |s| s.refs_state());
 session_command!(load_graph(options: GraphOptions) -> GraphSummary, |s| s
     .load_graph(&options));
 session_command!(graph_rows(start: u32, count: u32) -> Vec<GraphRow>, |s| s
@@ -1011,6 +1012,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             clone_repo,
             close_repo,
             refs,
+            refs_state,
             load_graph,
             graph_rows,
             row_of,

@@ -34,6 +34,7 @@ export const commands = {
 	cloneRepo: (opId: number, url: string, dest: string, onProgress: Channel<Progress_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<OpenedRepo_Serialize>("clone_repo", { opId, url, dest, onProgress }, options),
 	closeRepo: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<void>("close_repo", { sessionId }, options),
 	refs: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<RefList_Serialize>("refs", { sessionId }, options),
+	refsState: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<string>("refs_state", { sessionId }, options),
 	loadGraph: (sessionId: number, options: GraphOptions_Deserialize, _options?: InvokeOptions) => __TAURI_INVOKE<GraphSummary_Serialize>("load_graph", { sessionId, options }, _options),
 	graphRows: (sessionId: number, start: number, count: number, options?: InvokeOptions) => __TAURI_INVOKE<GraphRow[]>("graph_rows", { sessionId, start, count }, options),
 	rowOf: (sessionId: number, oid: string, options?: InvokeOptions) => __TAURI_INVOKE<number | null>("row_of", { sessionId, oid }, options),
@@ -546,12 +547,16 @@ export type GraphRow = {
 export type GraphSummary = GraphSummary_Serialize | GraphSummary_Deserialize;
 
 export type GraphSummary_Deserialize = {
+	/**  Increases with each load in a session. */
+	generation: number,
 	totalRows: number,
 	maxCols: number,
 	headRow?: number | null,
 };
 
 export type GraphSummary_Serialize = {
+	/**  Increases with each load in a session. */
+	generation: number,
 	totalRows: number,
 	maxCols: number,
 	headRow: number | null,

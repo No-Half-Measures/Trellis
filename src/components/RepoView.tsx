@@ -9,7 +9,7 @@ import {
   useState,
   type Ref,
 } from "react";
-import { commands, events, type IpcError_Serialize } from "../bindings";
+import { commands, type IpcError_Serialize } from "../bindings";
 import { errorMessage, savePref, shortOid } from "../lib/format";
 import type { DragItem, DropTarget } from "../lib/dnd";
 import { nextOpId } from "../lib/network";
@@ -67,6 +67,7 @@ import type {
 } from "../lib/types";
 import { useAsync } from "../lib/useAsync";
 import { useCommitStatuses } from "../lib/useCommitStatuses";
+import { useRefresh } from "../lib/useRefresh";
 import { CommitPanel } from "./CommitPanel";
 import { ContextMenu, type MenuState } from "./ContextMenu";
 import { FileView, OpenFile } from "./FileView";
@@ -144,7 +145,6 @@ export function RepoView(props: Props) {
   const { ref, repo, active, onOpen, accountsTick, autoFetchMinutes, onAccounts } = props;
   const id = repo.sessionId;
   const [options, setOptions] = useState(DEFAULT_OPTIONS);
-  const [reload, setReload] = useState(0);
   const [selected, setSelected] = useState<{ row: number; oid: string } | null>(null);
   const [scrollTo, setScrollTo] = useState<{ row: number; n: number } | null>(null);
   const [file, setFile] = useState<OpenFile | null>(null);
@@ -155,8 +155,7 @@ export function RepoView(props: Props) {
   /** The WIP row (uncommitted changes) is selected instead of a commit. */
   const [wip, setWip] = useState(false);
   const [workFile, setWorkFile] = useState<WorkingFile | null>(null);
-  /** Bumped whenever the working tree or index may have changed. */
-  const [workTick, setWorkTick] = useState(0);
+  const { reload, workTick, refresh, forget } = useRefresh(id, active);
   const [busy, setBusy] = useState<string | null>(null);
   const { toasts, push, dismiss } = useToasts();
   const [menu, setMenu] = useState<MenuState | null>(null);
@@ -170,40 +169,26 @@ export function RepoView(props: Props) {
   const [profilesOpen, setProfilesOpen] = useState(false);
   const [profileTick, setProfileTick] = useState(0);
 
-  const graphKey = `${id}:${reload}:${JSON.stringify(options)}`;
-  const graph = useAsync<GraphSummary>(graphKey, () => commands.loadGraph(id, options));
-  const refs = useAsync<RefList>(`${id}:${reload}`, () => commands.refs(id), String(id));
-  const remotes = useAsync<Remote[]>(`${id}:${reload}`, () => commands.remotes(id), String(id));
-  const worktrees = useAsync<Worktree[]>(
-    `${id}:${reload}`,
-    () => commands.worktrees(id),
+  // `null` until the tab is first shown, which skips the calls.
+  const refsKey = reload === null ? null : `${id}:${reload}`;
+  const workKey = workTick === null ? null : `${id}:${workTick}`;
+  const repoKey = refsKey && workKey && `${refsKey}:${workTick}`;
+  const graph = useAsync<GraphSummary>(
+    refsKey && `${refsKey}:${JSON.stringify(options)}`,
+    () => commands.loadGraph(id, options),
     String(id),
   );
-  const status = useAsync<WorkingStatus>(
-    `${id}:${workTick}`,
-    () => commands.status(id),
-    String(id),
-  );
-  const submodules = useAsync<Submodule[]>(
-    `${id}:${reload}:${workTick}`,
-    () => commands.submodules(id),
-    String(id),
-  );
-  const usesLfs = useAsync<boolean>(
-    `${id}:${reload}:${workTick}`,
-    () => commands.usesLfs(id),
-    String(id),
-  );
-  const op = useAsync<OpState | null>(
-    `${id}:${reload}:${workTick}`,
-    () => commands.opState(id),
-    String(id),
-  );
-  const undo = useAsync<UndoState>(
-    `${id}:${reload}:${workTick}`,
-    () => commands.undoState(id),
-    String(id),
-  );
+  const refs = useAsync<RefList>(refsKey, () => commands.refs(id), String(id));
+  useEffect(() => {
+    if (graph.error || refs.error) forget();
+  }, [graph.error, refs.error, forget]);
+  const remotes = useAsync<Remote[]>(refsKey, () => commands.remotes(id), String(id));
+  const worktrees = useAsync<Worktree[]>(refsKey, () => commands.worktrees(id), String(id));
+  const status = useAsync<WorkingStatus>(workKey, () => commands.status(id), String(id));
+  const submodules = useAsync<Submodule[]>(repoKey, () => commands.submodules(id), String(id));
+  const usesLfs = useAsync<boolean>(repoKey, () => commands.usesLfs(id), String(id));
+  const op = useAsync<OpState | null>(repoKey, () => commands.opState(id), String(id));
+  const undo = useAsync<UndoState>(repoKey, () => commands.undoState(id), String(id));
   // `active` is part of the keys because another tab may have edited the profiles.
   const profiles = useAsync<Profile[]>(
     `${active}:${profileTick}`,
@@ -216,7 +201,7 @@ export function RepoView(props: Props) {
     String(id),
   );
   const hosted = useAsync<HostedRepo | null>(
-    `${id}:${reload}:${accountsTick}:${profileTick}`,
+    refsKey && `${refsKey}:${accountsTick}:${profileTick}`,
     () => commands.hostedRepo(id),
     String(id),
   );
@@ -244,7 +229,9 @@ export function RepoView(props: Props) {
     ].filter(Boolean),
   );
   const selectedCommit = useAsync<GraphRow | undefined>(
-    selected && graph.data ? `${graphKey}:${selected.row}:${selected.oid}` : null,
+    selected && graph.data
+      ? `${id}:${graph.data.generation}:${selected.row}:${selected.oid}`
+      : null,
     async () =>
       (await commands.graphRows(id, selected!.row, 1)).find((r) => r.oid === selected!.oid),
   );
@@ -259,16 +246,6 @@ export function RepoView(props: Props) {
         ),
       ).size
     : 0;
-
-  // Changes made outside the app (and by its own writes) arrive from the watcher.
-  useEffect(() => {
-    const unlisten = events.repoChanged.listen(({ payload }) => {
-      if (payload.sessionId !== id) return;
-      if (payload.refs) setReload((r) => r + 1);
-      if (payload.worktree) setWorkTick((t) => t + 1);
-    });
-    return () => void unlisten.then((f) => f());
-  }, [id]);
 
   const run: Run = async <T,>(label: string, fn: () => Promise<T>, opts?: RunOptions<T>) => {
     setBusy(label);
@@ -299,8 +276,7 @@ export function RepoView(props: Props) {
       return undefined;
     } finally {
       setBusy(null);
-      setWorkTick((t) => t + 1);
-      if (opts?.refs) setReload((r) => r + 1);
+      refresh({ refs: opts?.refs ?? false, worktree: true });
     }
   };
 
@@ -333,11 +309,11 @@ export function RepoView(props: Props) {
       if (busyRef.current !== null) return;
       commands
         .fetch(id, nextOpId(), null, true, new Channel<Progress>())
-        .then(() => setReload((r) => r + 1))
+        .then(() => refresh({ refs: true, worktree: false }))
         .catch(() => {});
     }, autoFetchMinutes * 60_000);
     return () => clearInterval(timer);
-  }, [id, hasRemotes, autoFetchMinutes]);
+  }, [id, hasRemotes, autoFetchMinutes, refresh]);
 
   const stashAction = async (stash: StashRef, action: StashAction) => {
     const label = { apply: "Applying stash", pop: "Popping stash", drop: "Dropping stash" }[action];
@@ -604,8 +580,7 @@ export function RepoView(props: Props) {
     "repo.redo": write(undo.data?.redo, () => void step(true)),
     "repo.refresh": {
       run: () => {
-        setReload((r) => r + 1);
-        setWorkTick((t) => t + 1);
+        refresh({ refs: true, worktree: true }, true);
         reloadPulls();
       },
     },
@@ -1142,7 +1117,7 @@ export function RepoView(props: Props) {
           <WorkingDiffView
             sessionId={id}
             file={workFile}
-            tick={workTick}
+            tick={workTick ?? 0}
             busy={busy !== null}
             run={run}
             onSide={(side) => setWorkFile({ ...workFile, side })}
@@ -1163,13 +1138,12 @@ export function RepoView(props: Props) {
           style={{ display: file || (wip && workFile) ? "none" : undefined }}
         >
           {graph.error && <p className="error">{graph.error}</p>}
-          {graph.loading && <p className="hint">Loading history…</p>}
+          {graph.loading && !graph.data && <p className="hint">Loading history…</p>}
           {graph.data && graph.data.totalRows === 0 && changes === 0 && (
             <p className="hint">No commits yet.</p>
           )}
           {graph.data && (graph.data.totalRows > 0 || changes > 0) && (
             <Graph
-              key={graphKey}
               sessionId={id}
               summary={graph.data}
               selectedRow={selected?.row ?? null}

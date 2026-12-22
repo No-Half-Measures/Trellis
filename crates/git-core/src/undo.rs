@@ -17,6 +17,8 @@ use crate::sequence::OpKind;
 use crate::worktree::safe_join;
 
 const MAX_ENTRIES: usize = 100;
+/// Refs that belong to the app rather than the user.
+pub(crate) const REF_PREFIX: &str = "refs/trellis/";
 const PIN_PREFIX: &str = "refs/trellis/undo/";
 
 /// How undo moves HEAD's commit back when an action changed it.

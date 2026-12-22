@@ -49,6 +49,8 @@ pub struct RefLabel {
 #[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct GraphSummary {
+    /// Increases with each load in a session.
+    pub generation: u32,
     pub total_rows: u32,
     pub max_cols: u16,
     pub head_row: Option<u32>,
@@ -232,8 +234,9 @@ impl CommitGraph {
         })
     }
 
-    pub fn summary(&self) -> GraphSummary {
+    pub fn summary(&self, generation: u32) -> GraphSummary {
         GraphSummary {
+            generation,
             total_rows: self.oids.len() as u32,
             max_cols: self.layout.max_cols(),
             head_row: self.head_row,

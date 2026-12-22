@@ -1,3 +1,4 @@
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 
 use gix::ObjectId;
@@ -5,6 +6,7 @@ use serde::Serialize;
 
 use crate::cli::Git;
 use crate::error::{Error, Result};
+use crate::undo;
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -126,6 +128,53 @@ pub(crate) fn resolve_refs(repo: &gix::Repository, git: &Git, dir: &Path) -> Res
         tags: tag_ids,
         stashes: stash_ids,
     })
+}
+
+/// A value that changes whenever refs, HEAD, stashes, remotes, upstreams or
+/// linked worktrees do. Starts no process, so it is cheap to compare before
+/// reloading them. Only comparable within one run of the app.
+pub(crate) fn refs_state(repo: &gix::Repository) -> Result<String> {
+    let mut hash = DefaultHasher::new();
+    let platform = repo.references().map_err(Error::gix)?;
+    for r in platform.all().map_err(Error::gix)? {
+        let r = r.map_err(Error::gix)?;
+        let name = r.name().as_bstr();
+        if !name.starts_with(undo::REF_PREFIX.as_bytes()) {
+            name.hash(&mut hash);
+            r.target().hash(&mut hash);
+        }
+    }
+
+    let (git_dir, common_dir) = (repo.git_dir(), repo.common_dir());
+    for file in [
+        git_dir.join("HEAD"),
+        git_dir.join("config.worktree"),
+        common_dir.join("HEAD"),
+        common_dir.join("config"),
+        common_dir.join("shallow"),
+        // Dropping an older stash leaves `refs/stash` as it is.
+        common_dir.join("logs/refs/stash"),
+    ] {
+        std::fs::read(file).ok().hash(&mut hash);
+    }
+
+    let mut worktrees: Vec<_> = std::fs::read_dir(common_dir.join("worktrees"))
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .collect();
+    worktrees.sort();
+    for dir in worktrees {
+        dir.hash(&mut hash);
+        for file in ["HEAD", "gitdir", "locked"] {
+            std::fs::read(dir.join(file)).ok().hash(&mut hash);
+        }
+        // The worktree's folder may have been deleted.
+        std::fs::read_to_string(dir.join("gitdir"))
+            .is_ok_and(|path| dir.join(path.trim()).exists())
+            .hash(&mut hash);
+    }
+    Ok(format!("{:016x}", hash.finish()))
 }
 
 /// Upstream and ahead/behind counts of each local branch that has one.

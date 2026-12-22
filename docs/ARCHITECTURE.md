@@ -102,10 +102,17 @@ One `RepoSession` per open repo tab, held in Tauri state behind an
   any work-tree path that is not gitignored), or both (MERGE_HEAD,
   `rebase-*`). `.lock` files, `objects/` and `logs/` are ignored. The app's
   own writes are not suppressed; they produce the same events, which the
-  frontend handles like any other refresh.
+  frontend handles like any other refresh. Only `refs/trellis/`, where the
+  undo log keeps its objects, is ignored.
 - **Refresh counters:** the frontend keeps a refs counter and a worktree
   counter. The typed `repo-changed` event bumps whichever changed, and the
   `useAsync` keys include them, so an event only reloads what changed.
+  Before bumping the refs counter it compares `refs_state`, a hash of refs,
+  HEAD, stashes, config and linked worktrees read without starting git, so a
+  fetch that found nothing or the echo of the app's own write reloads
+  nothing. F5 skips the comparison. Watcher events are at least 500 ms apart
+  from the previous refresh, and those of a hidden tab wait until it is shown;
+  a restored tab loads when first shown (`src/lib/useRefresh.ts`).
 - **Operation state** detection: merge, rebase (apply/merge), cherry-pick,
   revert, bisect, with step `n/m`. It drives the banner.
 
@@ -141,7 +148,8 @@ Implemented in Phase 1 (`crates/graph`, `crates/git-core/src/history.rs`).
    edges, passes, refs and the decoded subject/author/time. Nothing
    proportional to the full history crosses IPC.
 5. **Refresh:** on watcher refs events and F5. The selection is preserved by
-   OID. Uncommitted changes appear as a WIP row above the graph, joined to
+   OID, and the old graph stays on screen, scroll position included, until
+   the new one's rows in view are loaded. Uncommitted changes appear as a WIP row above the graph, joined to
    HEAD by a dashed line.
 6. **Rendering:** a virtualized list (TanStack Virtual) of DOM rows plus one
    sticky `<canvas>` for the visible window's lanes, redrawn on scroll. The

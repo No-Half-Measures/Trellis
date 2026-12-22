@@ -680,6 +680,62 @@ fn watcher_reports_worktree_and_ref_changes() {
     assert!(refs);
 }
 
+#[test]
+fn refs_state_changes_only_with_refs() {
+    let f = Fixture::history();
+    let first = f.run(&["rev-parse", "HEAD~1"]);
+    let s = f.session();
+    let mut last = s.refs_state().unwrap();
+    let mut changed = |what: &str| {
+        let now = s.refs_state().unwrap();
+        let changed = now != last;
+        last = now;
+        assert_eq!(s.refs_state().unwrap(), last, "unstable after {what}");
+        changed
+    };
+
+    f.write("a.txt", "edited\n");
+    f.run(&["add", "a.txt"]);
+    f.run(&["update-ref", "refs/trellis/undo/1/index", &first]);
+    std::fs::write(f.path().join(".git/FETCH_HEAD"), "x").unwrap();
+    assert!(!changed("edits, undo pins and an empty fetch"));
+
+    f.run(&["stash"]);
+    f.run(&["stash", "list"]);
+    assert!(changed("stash"));
+    f.run(&["stash", "drop", "stash@{1}"]);
+    assert!(changed("dropping an older stash"));
+
+    let worktree = f.path().join(".git/linked");
+    let worktree = worktree.to_str().unwrap();
+    for args in [
+        &["branch", "other"][..],
+        &["branch", "-f", "other", &first],
+        &["update-ref", "refs/remotes/origin/main", &first],
+        &["tag", "v2"],
+        &["checkout", "-q", "other"],
+        &["checkout", "-q", "--detach"],
+        &["remote", "add", "origin", "https://example.invalid/x"],
+        &["config", "branch.main.remote", "origin"],
+        &["worktree", "add", "--detach", worktree],
+        &["worktree", "lock", worktree],
+        &["worktree", "unlock", worktree],
+    ] {
+        f.run(args);
+        assert!(changed(&args.join(" ")), "missed {args:?}");
+    }
+    std::fs::remove_dir_all(worktree).unwrap();
+    assert!(changed("deleting a worktree's folder"));
+}
+
+#[test]
+fn graph_generation_increases() {
+    let f = Fixture::history();
+    let s = f.session();
+    let load = || s.load_graph(&GraphOptions::default()).unwrap().generation;
+    assert!(load() < load());
+}
+
 mod branches_and_history {
     use super::Fixture;
     use git_core::{

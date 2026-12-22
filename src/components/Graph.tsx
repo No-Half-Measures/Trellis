@@ -3,6 +3,7 @@ import {
   KeyboardEvent,
   PointerEvent,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useRef,
@@ -71,14 +72,19 @@ interface Props {
 }
 
 export function Graph(props: Props) {
-  const { sessionId, summary, selectedRow, onSelect, highlight, scrollTo } = props;
+  const { sessionId, selectedRow, onSelect, highlight, scrollTo } = props;
   const { wip, wipSelected, onSelectWip, onRowMenu, onDrop } = props;
   const { statuses, onOpenStatus, onVisible } = props;
   const scrollRef = useRef<HTMLDivElement>(null);
   const listId = useId();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const requested = useRef(new Set<number>());
-  const [pages, setPages] = useState(() => new Map<number, GraphRow[]>());
+  /** The graph on screen: the previous one until a new one's rows in view are loaded. */
+  const [shown, setShown] = useState(() => ({
+    summary: props.summary,
+    pages: new Map<number, GraphRow[]>(),
+  }));
+  const { summary, pages } = shown;
   const [viewH, setViewH] = useState(0);
   const [userW, setUserW] = useState(loadGraphWidth);
   const total = summary.totalRows;
@@ -125,14 +131,39 @@ export function Graph(props: Props) {
 
   useEffect(() => {
     for (let p = Math.floor(first / PAGE); p <= Math.floor(last / PAGE); p++) {
-      if (requested.current.has(p)) continue;
-      requested.current.add(p);
+      const asked = requested.current;
+      if (asked.has(p)) continue;
+      asked.add(p);
       commands.graphRows(sessionId, p * PAGE, PAGE).then(
-        (rows) => setPages((m) => new Map(m).set(p, rows)),
-        () => requested.current.delete(p),
+        (rows) =>
+          setShown((s) =>
+            s.summary === summary ? { summary, pages: new Map(s.pages).set(p, rows) } : s,
+          ),
+        () => asked.delete(p),
       );
     }
-  }, [first, last, sessionId]);
+  }, [first, last, sessionId, summary]);
+
+  const replace = useEffectEvent(async (next: GraphSummary, isLive: () => boolean) => {
+    if (next === summary) return;
+    const lastPage = Math.floor(Math.max(0, next.totalRows - 1) / PAGE);
+    const from = Math.min(Math.floor(first / PAGE), lastPage);
+    const to = Math.min(Math.floor(Math.max(first, last) / PAGE), lastPage);
+    const wanted = Array.from({ length: to - from + 1 }, (_, i) => from + i);
+    const loaded = await Promise.all(
+      wanted.map(async (p) => [p, await commands.graphRows(sessionId, p * PAGE, PAGE)] as const),
+    ).catch(() => []);
+    if (!isLive()) return;
+    requested.current = new Set(loaded.map(([p]) => p));
+    setShown({ summary: next, pages: new Map(loaded) });
+  });
+  useEffect(() => {
+    let live = true;
+    void replace(props.summary, () => live);
+    return () => {
+      live = false;
+    };
+  }, [props.summary]);
 
   const visible = items
     .map((item) => rowAt(item.index - off))
@@ -152,8 +183,12 @@ export function Graph(props: Props) {
     return () => ro.disconnect();
   }, []);
 
+  const scrolled = useRef<typeof scrollTo>(null);
   useEffect(() => {
-    if (scrollTo) virt.scrollToIndex(scrollTo.row + off, { align: "center" });
+    // Only once per request: the WIP row coming or going must not scroll back.
+    if (!scrollTo || scrolled.current === scrollTo) return;
+    scrolled.current = scrollTo;
+    virt.scrollToIndex(scrollTo.row + off, { align: "center" });
   }, [scrollTo, virt, off]);
 
   const scrollOffset = virt.scrollOffset ?? 0;

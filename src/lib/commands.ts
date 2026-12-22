@@ -36,6 +36,7 @@ export const COMMANDS = {
   "changes.commit": command("Changes", "Commit staged changes", "Ctrl+Enter"),
   "changes.amend": command("Changes", "Amend previous commit (on or off)"),
   "changes.stash": command("Changes", "Stash all changes", "Ctrl+Shift+S"),
+  "changes.stashNamed": command("Changes", "Stash with a message…"),
   "changes.pop": command("Changes", "Pop newest stash"),
   "branch.create": command("Branch", "Create branch at HEAD…", "Ctrl+B"),
   "branch.tag": command("Branch", "Create tag at HEAD…"),

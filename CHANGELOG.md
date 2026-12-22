@@ -3,6 +3,10 @@
 Each version has a section named after it, which becomes the text of its
 release and of the update notice in the app.
 
+## Unreleased
+
+You can now name a stash and choose whether to include untracked files.
+
 ## 1.3.0
 
 You can select several changed files at once with Ctrl+click or Shift+click,

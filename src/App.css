@@ -625,13 +625,17 @@ pre.error {
   border-bottom-right-radius: 0;
 }
 
+.split-button button + button,
+.pull-mode {
+  width: 30px;
+  border-left: 1px solid var(--border);
+  border-radius: 0 5px 5px 0;
+}
+
 .pull-mode {
   position: relative;
   display: grid;
   place-items: center;
-  width: 30px;
-  border-left: 1px solid var(--border);
-  border-radius: 0 5px 5px 0;
 }
 
 /* Keep the native picker and keyboard controls over the merge glyph. */

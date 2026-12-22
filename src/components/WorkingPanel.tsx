@@ -2,7 +2,7 @@ import { useImperativeHandle, useState, type MouseEvent, type Ref } from "react"
 import { commands } from "../bindings";
 import { shortOid, splitPath } from "../lib/format";
 import { listKeys } from "../lib/listKeys";
-import { copyPathItems } from "../lib/repoActions";
+import { copyPathItems, openFileItems } from "../lib/repoActions";
 import { useShortcuts } from "../lib/shortcuts";
 import type { DiffSide, Run, StatusFile, WorkingStatus } from "../lib/types";
 import type { MenuItem, MenuState } from "./ContextMenu";
@@ -40,6 +40,7 @@ interface Props {
   root: string;
   headOid: string | null;
   onMenu: (menu: MenuState) => void;
+  onSettings: () => void;
   onStashMessage: (files: StatusFile[]) => void;
   onOpenHead: (oid: string, path: string, mode: "history" | "blame") => void;
   status: WorkingStatus;
@@ -237,6 +238,8 @@ export function WorkingPanel(props: Props) {
           disabled: !headOid || !path || file.submodule,
           onSelect: () => openHead("blame"),
         },
+        "separator",
+        ...openFileItems(props, file),
       );
     }
     return [...items, "separator", ...copyPathItems(props.root, names)];

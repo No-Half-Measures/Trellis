@@ -139,6 +139,7 @@ interface Props {
   autoFetchMinutes: number;
   /** Shows the hosting accounts. */
   onAccounts: () => void;
+  onSettings: () => void;
 }
 
 export function RepoView(props: Props) {
@@ -1189,6 +1190,7 @@ export function RepoView(props: Props) {
           // Stays mounted while hidden so a commit message draft survives.
           <div className="details-wip" style={{ display: wip ? undefined : "none" }}>
             <WorkingPanel
+              onSettings={props.onSettings}
               ref={draft}
               sessionId={id}
               root={repo.path}
@@ -1226,6 +1228,8 @@ export function RepoView(props: Props) {
         {status.error && wip && <p className="error">{status.error}</p>}
         {wip ? null : selected ? (
           <CommitPanel
+            run={run}
+            onSettings={props.onSettings}
             sessionId={id}
             root={repo.path}
             onMenu={setMenu}

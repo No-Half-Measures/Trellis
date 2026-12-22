@@ -1,7 +1,9 @@
+import { open } from "@tauri-apps/plugin-dialog";
 import { useState } from "react";
 import { commands } from "../bindings";
 import { errorMessage } from "../lib/format";
 import type { AppInfo, AvailableUpdate, Preferences } from "../lib/types";
+import { useAsync } from "../lib/useAsync";
 import { Modal } from "./Modal";
 
 const THEMES: Record<Preferences["theme"], string> = {
@@ -36,6 +38,7 @@ export function SettingsDialog({
   onClose,
 }: Props) {
   const [error, setError] = useState<string | null>(null);
+  const detected = useAsync(preferences.editor ? null : "editor", commands.detectedEditor);
   const [checked, setChecked] = useState<"checking" | "latest" | null>(null);
 
   const checkUpdate = async () => {
@@ -57,6 +60,18 @@ export function SettingsDialog({
       () => setError(null),
       (err) => setError(`Could not save the settings: ${errorMessage(err)}`),
     );
+  };
+
+  const chooseEditor = async () => {
+    try {
+      const editor = await open({
+        title: "Choose editor",
+        filters: [{ name: "Programs", extensions: ["exe"] }],
+      });
+      if (editor) change({ editor });
+    } catch (err) {
+      setError(errorMessage(err));
+    }
   };
 
   return (
@@ -96,6 +111,21 @@ export function SettingsDialog({
           onChange={(autoFetchMinutes) => change({ autoFetchMinutes })}
         />
       </label>
+      <div className="field-row" role="group" aria-label="Editor">
+        <div className="field">
+          Editor
+          <span className="muted" role="status" style={{ overflowWrap: "anywhere" }}>
+            {preferences.editor ??
+              (detected.data ? "Visual Studio Code (found automatically)" : "None chosen")}
+          </span>
+        </div>
+        <button onClick={() => void chooseEditor()}>Choose…</button>
+        {preferences.editor && (
+          <button className="link" onClick={() => change({ editor: null })}>
+            Use automatic
+          </button>
+        )}
+      </div>
       <p>
         <button className="link" onClick={onShortcuts}>
           Keyboard shortcuts…
@@ -131,7 +161,7 @@ export function SettingsDialog({
             ))}
         </p>
       )}
-      {error && <p className="error">{error}</p>}
+      {(error || detected.error) && <p className="error">{error || detected.error}</p>}
       <div className="modal-actions">
         <button className="primary" onClick={onClose}>
           Done

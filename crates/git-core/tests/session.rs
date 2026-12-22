@@ -70,6 +70,53 @@ impl Fixture {
 }
 
 #[test]
+fn working_file_requires_an_existing_repo_path() {
+    let f = Fixture::new();
+    let s = f.session();
+    std::fs::create_dir(f.path().join("dir")).unwrap();
+    f.write("dir/a & b.txt", "text");
+    let file = s.working_file("dir/a & b.txt").unwrap();
+    assert_eq!(file, f.path().join("dir").join("a & b.txt"));
+    #[cfg(windows)]
+    assert!(!file.to_str().unwrap().contains('/'));
+    assert!(matches!(
+        s.working_file("missing"),
+        Err(git_core::Error::Refused(_))
+    ));
+    for path in ["", "../x", file.to_str().unwrap()] {
+        assert!(s.working_file(path).is_err());
+    }
+}
+
+#[test]
+fn working_file_refuses_a_link_outside_the_repo() {
+    let f = Fixture::new();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("x"), "outside").unwrap();
+    let link = f.path().join("link");
+    #[cfg(windows)]
+    let created = std::process::Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "New-Item -ItemType Junction -Path $env:LINK_PATH -Target $env:LINK_TARGET",
+        ])
+        .env("LINK_PATH", &link)
+        .env("LINK_TARGET", outside.path())
+        .output()
+        .is_ok_and(|out| out.status.success());
+    #[cfg(unix)]
+    let created = std::os::unix::fs::symlink(outside.path(), &link).is_ok();
+    if created {
+        assert!(link.join("x").is_file());
+        assert!(matches!(
+            f.session().working_file("link/x"),
+            Err(git_core::Error::Refused(_))
+        ));
+    }
+}
+
+#[test]
 fn graph_rows_have_refs_and_lanes() {
     let f = Fixture::history();
     let s = f.session();

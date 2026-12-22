@@ -112,6 +112,9 @@ export const commands = {
 	removeAccount: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_account", { id }, options),
 	/**  Opens a web page in the default browser. */
 	openWebPage: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_web_page", { url }, options),
+	detectedEditor: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("detected_editor", undefined, options),
+	openInEditor: (sessionId: number, path: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("open_in_editor", { sessionId, path }, options),
+	showInExplorer: (sessionId: number, path: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("show_in_explorer", { sessionId, path }, options),
 	hostedRepo: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<HostedRepo_Serialize | null>("hosted_repo", { sessionId }, options),
 	pullRequests: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<PullRequest[]>("pull_requests", { sessionId }, options),
 	/**  The CI results of those `oids` that have any. */
@@ -848,6 +851,7 @@ export type Preferences_Deserialize = {
 	autoFetchMinutes?: number,
 	/**  Look for a new version of the app at startup and once a day. */
 	checkUpdates?: boolean,
+	editor?: string | null,
 };
 
 /**  What the Settings dialog changes. */
@@ -859,6 +863,7 @@ export type Preferences_Serialize = {
 	autoFetchMinutes: number,
 	/**  Look for a new version of the app at startup and once a day. */
 	checkUpdates: boolean,
+	editor: string | null,
 };
 
 export type Profile = Profile_Serialize | Profile_Deserialize;

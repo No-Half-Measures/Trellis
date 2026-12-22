@@ -11,9 +11,10 @@ Point at a file to stage, discard or stash it. To stage part of it, open the
 file, then use **Stage hunk**, or click single lines and choose **Stage
 lines**. `Shift`+click selects a range.
 
-Right-click a file here or in a commit to see its history, check blame or
-copy its path. You can also right-click several selected changes to stage,
-unstage, stash or discard them together.
+Right-click a file here or in a commit to see its history, check blame, copy
+its path, open the current version in your editor or show it in Explorer.
+You can also right-click several selected changes to stage, unstage, stash or
+discard them together.
 
 Discarded changes can be brought back with [Undo](./undo).
 

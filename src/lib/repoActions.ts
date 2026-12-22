@@ -8,6 +8,7 @@ import { isPushRejected } from "./network";
 import type { PaletteItem } from "./shortcuts";
 import type {
   BranchRef,
+  FileChange,
   GraphRow,
   HostedRepo,
   OpOutcome,
@@ -18,6 +19,7 @@ import type {
   Remote,
   Run,
   RunNetwork,
+  StatusFile,
   Submodule,
   Worktree,
 } from "./types";
@@ -492,6 +494,32 @@ const copy = (text: string): MenuItem => ({
   label: "Copy commit SHA",
   onSelect: () => void navigator.clipboard?.writeText(text),
 });
+
+export function openFileItems(
+  { sessionId, run, onSettings }: { sessionId: number; run: Run; onSettings: () => void },
+  file: StatusFile | FileChange,
+): MenuItem[] {
+  const deleted = file.status === "deleted";
+  const working = "submodule" in file;
+  return [
+    {
+      label: working ? "Open in editor" : "Open current version in editor",
+      disabled: deleted || (working && file.submodule),
+      onSelect: async () => {
+        const opened = await run("Opening editor", () =>
+          commands.openInEditor(sessionId, file.path),
+        );
+        if (opened === false) onSettings();
+      },
+    },
+    {
+      label: "Show in Explorer",
+      disabled: deleted,
+      onSelect: () =>
+        void run("Showing in Explorer", () => commands.showInExplorer(sessionId, file.path)),
+    },
+  ];
+}
 
 export function copyPathItems(root: string, paths: string[]): MenuItem[] {
   const base = root.replace(/[\\/]$/, "");

@@ -1,15 +1,19 @@
 import { commands } from "../bindings";
 import { fullDate, initials, personColor, relativeTime, shortOid, splitPath } from "../lib/format";
 import { listKeys } from "../lib/listKeys";
+import { copyPathItems } from "../lib/repoActions";
 import type { CommitDetails, CommitStats, FileChange, FileStat } from "../lib/types";
 import { useAsync } from "../lib/useAsync";
 import { AiToolLogo } from "./AiToolLogo";
+import type { MenuState } from "./ContextMenu";
 import { ToolbarIcon } from "./ToolbarIcon";
 
 export type FileMode = "diff" | "file" | "history" | "blame";
 
 interface Props {
   sessionId: number;
+  root: string;
+  onMenu: (menu: MenuState) => void;
   oid: string;
   refs: { name: string; kind: "local" | "remote" | "tag"; isHead: boolean }[];
   onSelectOid: (oid: string) => void;
@@ -25,7 +29,16 @@ const STATUS: Record<FileChange["status"], [string, string]> = {
   copied: ["C", "copied"],
 };
 
-export function CommitPanel({ sessionId, oid, refs, onSelectOid, onOpenFile, openPath }: Props) {
+export function CommitPanel({
+  sessionId,
+  root,
+  onMenu,
+  oid,
+  refs,
+  onSelectOid,
+  onOpenFile,
+  openPath,
+}: Props) {
   const { data, error, loading } = useAsync<CommitDetails>(`${sessionId}:${oid}`, () =>
     commands.commitDetails(sessionId, oid),
   );
@@ -153,6 +166,23 @@ export function CommitPanel({ sessionId, oid, refs, onSelectOid, onOpenFile, ope
               key={file.path}
               className={file.path === openPath ? "selected" : undefined}
               onClick={() => onOpenFile(file, "diff")}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                onMenu({
+                  x: e.clientX,
+                  y: e.clientY,
+                  items: [
+                    { label: "History", onSelect: () => onOpenFile(file, "history") },
+                    {
+                      label: "Blame",
+                      disabled: file.status === "deleted",
+                      onSelect: () => onOpenFile(file, "blame"),
+                    },
+                    "separator",
+                    ...copyPathItems(root, [file.path]),
+                  ],
+                });
+              }}
               title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
             >
               <span className={`status ${cls}`} role="img" aria-label={file.status}>

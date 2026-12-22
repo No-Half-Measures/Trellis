@@ -1191,14 +1191,32 @@ export function RepoView(props: Props) {
             <WorkingPanel
               ref={draft}
               sessionId={id}
+              root={repo.path}
+              headOid={refs.data?.headOid ?? null}
+              onMenu={setMenu}
+              onStashMessage={(files) =>
+                setDialog({
+                  kind: "stash",
+                  files,
+                  onlyUntracked: files.every((f) => f.status === "untracked"),
+                })
+              }
+              onOpenHead={(oid, path, mode) => {
+                setWorkFile(null);
+                setFile({ oid, path, oldPath: null, mode });
+              }}
               status={status.data}
               busy={busy !== null}
               run={run}
               onResetSubmodule={resetSubmodule}
               open={workFile}
-              onOpen={setWorkFile}
+              onOpen={(next) => {
+                setFile(null);
+                setWorkFile(next);
+              }}
               onCommitted={(oid) => {
                 setWip(false);
+                setFile(null);
                 setWorkFile(null);
                 setSelected({ row: 0, oid });
               }}
@@ -1209,6 +1227,8 @@ export function RepoView(props: Props) {
         {wip ? null : selected ? (
           <CommitPanel
             sessionId={id}
+            root={repo.path}
+            onMenu={setMenu}
             oid={selected.oid}
             refs={(["local", "remote", "tags"] as const)
               .flatMap((kind) =>

@@ -2,8 +2,10 @@ import { useImperativeHandle, useState, type MouseEvent, type Ref } from "react"
 import { commands } from "../bindings";
 import { shortOid, splitPath } from "../lib/format";
 import { listKeys } from "../lib/listKeys";
+import { copyPathItems } from "../lib/repoActions";
 import { useShortcuts } from "../lib/shortcuts";
 import type { DiffSide, Run, StatusFile, WorkingStatus } from "../lib/types";
+import type { MenuItem, MenuState } from "./ContextMenu";
 
 const SUMMARY_SOFT = 50;
 const SUMMARY_HARD = 72;
@@ -35,6 +37,11 @@ export interface CommitDraft {
 interface Props {
   ref: Ref<CommitDraft>;
   sessionId: number;
+  root: string;
+  headOid: string | null;
+  onMenu: (menu: MenuState) => void;
+  onStashMessage: (files: StatusFile[]) => void;
+  onOpenHead: (oid: string, path: string, mode: "history" | "blame") => void;
   status: WorkingStatus;
   busy: boolean;
   run: Run;
@@ -47,6 +54,13 @@ interface Props {
 
 /** An anchored, glob-escaped .gitignore pattern for exactly `path`. */
 export const ignorePattern = (path: string) => "/" + path.replace(/[*?[\]\\]/g, "\\$&");
+
+function pathAtHead(file: StatusFile, staged: StatusFile[]): string | null {
+  const index = staged.find((f) => f.path === file.path);
+  if (file.status === "untracked" || file.status === "added" || index?.status === "added")
+    return null;
+  return index?.oldPath ?? file.oldPath ?? file.path;
+}
 
 export function WorkingPanel(props: Props) {
   const { ref, sessionId, status, busy, run, onResetSubmodule, open, onOpen, onCommitted } = props;
@@ -75,14 +89,14 @@ export function WorkingPanel(props: Props) {
     setSelection({ ...selection, paths: new Set(selectedFiles.map((f) => f.path)) });
   }
 
-  const selectFile = (e: MouseEvent, side: DiffSide, i: number) => {
+  const selectFile = (side: DiffSide, i: number, e?: MouseEvent) => {
     const files = status[side];
     const file = files[i];
     const sameSide = open?.side === side;
-    const toggle = sameSide && (e.ctrlKey || e.metaKey);
+    const toggle = sameSide && (e?.ctrlKey || e?.metaKey);
     const anchor = sameSide ? (selection?.anchor ?? open.path) : null;
     const start = files.findIndex((f) => f.path === anchor);
-    const range = e.shiftKey && start >= 0;
+    const range = e?.shiftKey && start >= 0;
     const next = new Set(toggle ? paths : []);
     if (range) {
       for (const f of files.slice(Math.min(start, i), Math.max(start, i) + 1)) next.add(f.path);
@@ -157,6 +171,8 @@ export function WorkingPanel(props: Props) {
     );
   const discard = (files: StatusFile[]) =>
     run("Discarding", () => commands.discardFiles(sessionId, files));
+  const ignore = (path: string) =>
+    run("Ignoring", () => commands.ignorePath(sessionId, ignorePattern(path)));
 
   const stash = (files: StatusFile[]) =>
     run(
@@ -169,20 +185,87 @@ export function WorkingPanel(props: Props) {
       { refs: true },
     );
 
+  const fileMenu = (files: StatusFile[], side: DiffSide): MenuItem[] => {
+    const file = files[0];
+    const single = files.length === 1;
+    const count = single ? "" : ` ${files.length} files`;
+    const names = files.map((f) => f.path);
+    const items: MenuItem[] = [];
+    if (file.status === "conflicted") {
+      items.push({ label: "Mark resolved", disabled: busy, onSelect: () => stage(names) });
+    } else if (side === "staged") {
+      items.push({ label: `Unstage${count}`, disabled: busy, onSelect: () => unstage(files) });
+    } else {
+      items.push({ label: `Stage${count}`, disabled: busy, onSelect: () => stage(names) });
+      if (!files.some((f) => f.submodule)) {
+        items.push(
+          { label: `Stash${count}`, disabled: busy, onSelect: () => stash(files) },
+          {
+            label: `Stash${count} with a message…`,
+            disabled: busy,
+            onSelect: () => props.onStashMessage(files),
+          },
+          {
+            label: `Discard${count}`,
+            danger: true,
+            disabled: busy,
+            onSelect: () => discard(files),
+          },
+        );
+      } else if (single) {
+        items.push({
+          label: "Reset to recorded commit",
+          disabled: busy,
+          onSelect: () => onResetSubmodule(file.path),
+        });
+      }
+      if (single && file.status === "untracked") {
+        items.push({ label: "Ignore", disabled: busy, onSelect: () => ignore(file.path) });
+      }
+    }
+    if (single) {
+      const { headOid, onOpenHead } = props;
+      const path = pathAtHead(file, staged);
+      const openHead = (mode: "history" | "blame") => {
+        if (headOid && path) onOpenHead(headOid, path, mode);
+      };
+      items.push(
+        "separator",
+        { label: "History", disabled: !headOid || !path, onSelect: () => openHead("history") },
+        {
+          label: "Blame",
+          disabled: !headOid || !path || file.submodule,
+          onSelect: () => openHead("blame"),
+        },
+      );
+    }
+    return [...items, "separator", ...copyPathItems(props.root, names)];
+  };
+
   const fileRow = (f: StatusFile, side: DiffSide, i: number, actions: React.ReactNode) => {
     const [dir, name] = splitPath(f.path);
     const [letter, cls] = STATUS[f.status];
     const current = open?.path === f.path && open.side === side;
     const selectable = f.status !== "conflicted";
     const selected = selectable ? open?.side === side && paths.has(f.path) : current;
+    const select = (e?: MouseEvent) =>
+      selectable ? selectFile(side, i, e) : onOpen({ path: f.path, oldPath: f.oldPath, side });
     return (
       <li
         key={f.path}
         className={selected ? "selected" : undefined}
         title={f.oldPath ? `${f.oldPath} → ${f.path}` : f.path}
-        onClick={(e) =>
-          selectable ? selectFile(e, side, i) : onOpen({ path: f.path, oldPath: f.oldPath, side })
-        }
+        onClick={select}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          const bulk = selectable && selected && bulkSide === side;
+          if (!bulk) select();
+          props.onMenu({
+            x: e.clientX,
+            y: e.clientY,
+            items: fileMenu(bulk ? selectedFiles : [f], side),
+          });
+        }}
       >
         <span className={`status ${cls}`} title={f.status} role="img" aria-label={f.status}>
           {letter}
@@ -278,9 +361,7 @@ export function WorkingPanel(props: Props) {
                     <button
                       disabled={busy}
                       title={`Add ${ignorePattern(f.path)} to .gitignore`}
-                      onClick={() =>
-                        run("Ignoring", () => commands.ignorePath(sessionId, ignorePattern(f.path)))
-                      }
+                      onClick={() => ignore(f.path)}
                     >
                       Ignore
                     </button>

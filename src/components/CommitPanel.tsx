@@ -7,12 +7,15 @@ import type { CommitDetails, CommitStats, FileChange, FileStat, Run } from "../l
 import { useAsync } from "../lib/useAsync";
 import { AiToolLogo } from "./AiToolLogo";
 import type { MenuState } from "./ContextMenu";
+import { FileFolder, useFileRows } from "./FileFolder";
 import { FileFilter, fileMatcher } from "./FileFilter";
 import { ToolbarIcon } from "./ToolbarIcon";
 
 export type FileMode = "diff" | "file" | "history" | "blame";
 
 interface Props {
+  tree: boolean;
+  onToggleTree: () => void;
   sessionId: number;
   root: string;
   onMenu: (menu: MenuState) => void;
@@ -34,6 +37,8 @@ const STATUS: Record<FileChange["status"], [string, string]> = {
 };
 
 export function CommitPanel({
+  tree,
+  onToggleTree,
   sessionId,
   root,
   onMenu,
@@ -55,12 +60,15 @@ export function CommitPanel({
   );
   const fileStats = new Map(stats.data?.files.map((f) => [f.path, f]));
 
+  const matches = fileMatcher(filter);
+  const changes = data?.files ?? [];
+  const files = matches ? changes.filter(matches) : changes;
+  const { rows, toggle } = useFileRows(files, tree, !!matches);
+
   if (error) return <p className="error">{error}</p>;
   if (loading || !data) return <p className="hint">Loading…</p>;
 
   const { author, committer } = data;
-  const matches = fileMatcher(filter);
-  const files = matches ? data.files.filter(matches) : data.files;
   const samePerson = author.email.toLowerCase() === committer.email.toLowerCase();
   const authored = relativeTime(author.time);
   const committed = relativeTime(committer.time);
@@ -167,15 +175,33 @@ export function CommitPanel({
           </span>
         )}
       </h4>
-      {data.files.length > 1 && <FileFilter value={filter} onChange={setFilter} />}
+      {data.files.length > 1 && (
+        <FileFilter tree={tree} onToggleTree={onToggleTree} value={filter} onChange={setFilter} />
+      )}
       {matches && files.length === 0 && <p className="muted small">No files match.</p>}
-      <ul className="file-list" onKeyDown={listKeys(".file-path")}>
-        {files.map((file, i) => {
+      <ul
+        className={tree ? "file-list file-tree" : "file-list"}
+        onKeyDown={listKeys(".file-path, .file-folder")}
+      >
+        {rows.map((row, i) => {
+          if (!("file" in row))
+            return (
+              <FileFolder
+                key={"folder:" + row.path}
+                row={row}
+                first={i === 0}
+                toggle={toggle}
+                onMenu={onMenu}
+                items={() => copyPathItems(root, [row.path])}
+              />
+            );
+          const { file, depth } = row;
           const [dir, name] = splitPath(file.path);
           const [letter, cls] = STATUS[file.status];
           return (
             <li
-              key={file.path}
+              key={"file:" + file.path}
+              style={depth ? { paddingLeft: 14 + depth * 16 } : undefined}
               className={file.path === openPath ? "selected" : undefined}
               onClick={() => onOpenFile(file, "diff")}
               onContextMenu={(e) => {
@@ -209,7 +235,7 @@ export function CommitPanel({
                 aria-current={file.path === openPath || undefined}
               >
                 <bdi>
-                  <span className="muted">{dir}</span>
+                  {!tree && <span className="muted">{dir}</span>}
                   {name}
                 </bdi>
               </button>

@@ -10,7 +10,7 @@ import {
   type Ref,
 } from "react";
 import { commands, type IpcError_Serialize } from "../bindings";
-import { errorMessage, savePref, shortOid } from "../lib/format";
+import { errorMessage, loadPref, savePref, shortOid } from "../lib/format";
 import type { DragItem, DropTarget } from "../lib/dnd";
 import { nextOpId } from "../lib/network";
 import {
@@ -162,6 +162,14 @@ export function RepoView(props: Props) {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
   const [network, setNetwork] = useState<NetworkOp | null>(null);
+  const [fileLayout, setFileLayout] = useState(() =>
+    loadPref("fileLayout", "list", ["list", "tree"] as const),
+  );
+  const toggleFileTree = () => {
+    const next = fileLayout === "list" ? "tree" : "list";
+    setFileLayout(next);
+    savePref("fileLayout", next);
+  };
   const [pullMode, setPullMode] = useState(pullModePref);
 
   /** A hidden terminal keeps its shell running. */
@@ -689,6 +697,7 @@ export function RepoView(props: Props) {
       () => void controlOp("skip"),
     ),
     "op.abort": write(opKind, () => void controlOp("abort")),
+    "view.fileTree": { run: toggleFileTree },
     "view.terminal": { run: () => setTerminal(terminal === "open" ? "hidden" : "open") },
     "view.remotes": toggleView("hideRemotes"),
     "view.tags": toggleView("hideTags"),
@@ -1190,6 +1199,8 @@ export function RepoView(props: Props) {
           // Stays mounted while hidden so a commit message draft survives.
           <div className="details-wip" style={{ display: wip ? undefined : "none" }}>
             <WorkingPanel
+              tree={fileLayout === "tree"}
+              onToggleTree={toggleFileTree}
               onSettings={props.onSettings}
               ref={draft}
               sessionId={id}
@@ -1228,6 +1239,8 @@ export function RepoView(props: Props) {
         {status.error && wip && <p className="error">{status.error}</p>}
         {wip ? null : selected ? (
           <CommitPanel
+            tree={fileLayout === "tree"}
+            onToggleTree={toggleFileTree}
             key={selected.oid}
             run={run}
             onSettings={props.onSettings}

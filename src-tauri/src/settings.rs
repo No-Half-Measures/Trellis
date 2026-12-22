@@ -56,6 +56,7 @@ pub struct Preferences {
     pub auto_fetch_minutes: u32,
     /// Look for a new version of the app at startup and once a day.
     pub check_updates: bool,
+    pub editor: Option<PathBuf>,
 }
 
 impl Default for Preferences {
@@ -65,6 +66,7 @@ impl Default for Preferences {
             zoom: 100,
             auto_fetch_minutes: 10,
             check_updates: true,
+            editor: None,
         }
     }
 }
@@ -269,6 +271,8 @@ mod tests {
             }
         );
         assert_eq!(preferences.theme, ThemeChoice::Dark);
+        assert_eq!(preferences.editor, None);
+        preferences.editor = Some(dir.path().join("Editor.exe"));
         preferences.theme = ThemeChoice::System;
         s.save_preferences(preferences.clone()).unwrap();
         assert_eq!(Settings::load(dir.path()).preferences(), preferences);

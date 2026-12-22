@@ -1,4 +1,5 @@
 mod accounts;
+mod editor;
 mod error;
 pub mod helper;
 mod settings;
@@ -429,6 +430,39 @@ async fn remove_account(app: tauri::AppHandle, id: String) -> Result<(), IpcErro
     blocking(move || {
         accounts::forget(&id)?;
         Ok(app.state::<AppState>().settings.delete_account(&id)?)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn detected_editor() -> Result<Option<PathBuf>, IpcError> {
+    blocking(|| Ok(editor::detect())).await
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn open_in_editor(state: State<'_>, session_id: u32, path: String) -> Result<bool, IpcError> {
+    let session = state.session(session_id)?;
+    let chosen = state.settings.preferences().editor;
+    blocking(move || {
+        let file = session.working_file(&path)?;
+        let Some(program) = chosen.or_else(editor::detect) else {
+            return Ok(false);
+        };
+        editor::open(&program, &file)?;
+        Ok(true)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+async fn show_in_explorer(state: State<'_>, session_id: u32, path: String) -> Result<(), IpcError> {
+    let session = state.session(session_id)?;
+    blocking(move || {
+        tauri_plugin_opener::reveal_item_in_dir(session.working_file(&path)?)
+            .map_err(|e| IpcError::internal(e.to_string()))
     })
     .await
 }
@@ -1077,6 +1111,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
             sign_in_with_browser,
             remove_account,
             open_web_page,
+            detected_editor,
+            open_in_editor,
+            show_in_explorer,
             hosted_repo,
             pull_requests,
             commit_statuses,

@@ -299,6 +299,7 @@ export default function App() {
             accountsTick={accountsTick}
             autoFetchMinutes={preferences?.autoFetchMinutes ?? 0}
             onAccounts={() => setAccountsOpen(true)}
+            onSettings={() => setSettingsOpen(true)}
           />
         ))}
         {!current && (

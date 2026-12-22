@@ -7,10 +7,6 @@ Sizes are rough: S is a day or two of work, M is up to a week, L is longer.
 
 ## Next release
 
-- [ ] **Named stashes** (S): give a stash a message and choose whether it
-      includes untracked files. The one-click Stash stays.
-- [ ] **File menu** (M): right-click a changed file to open it in an editor,
-      show it in Explorer, copy its path, or see its history and blame.
 - [ ] **Changed-file filter** (S), then a **tree view** (M), for uncommitted
       changes and commits.
 - [ ] **Word highlights and syntax colors** in the staging view (M).

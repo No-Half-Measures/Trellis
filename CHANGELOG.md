@@ -8,7 +8,8 @@ release and of the update notice in the app.
 You can now name a stash and choose whether to include untracked files.
 
 You can right-click a file in your changes or in a commit to see its history,
-check blame or copy its path.
+check blame, copy its path, open the current version in your editor or show
+it in Explorer.
 
 ## 1.3.0
 

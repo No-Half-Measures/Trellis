@@ -1,8 +1,8 @@
 import { commands } from "../bindings";
 import { fullDate, initials, personColor, relativeTime, shortOid, splitPath } from "../lib/format";
 import { listKeys } from "../lib/listKeys";
-import { copyPathItems } from "../lib/repoActions";
-import type { CommitDetails, CommitStats, FileChange, FileStat } from "../lib/types";
+import { copyPathItems, openFileItems } from "../lib/repoActions";
+import type { CommitDetails, CommitStats, FileChange, FileStat, Run } from "../lib/types";
 import { useAsync } from "../lib/useAsync";
 import { AiToolLogo } from "./AiToolLogo";
 import type { MenuState } from "./ContextMenu";
@@ -14,6 +14,8 @@ interface Props {
   sessionId: number;
   root: string;
   onMenu: (menu: MenuState) => void;
+  onSettings: () => void;
+  run: Run;
   oid: string;
   refs: { name: string; kind: "local" | "remote" | "tag"; isHead: boolean }[];
   onSelectOid: (oid: string) => void;
@@ -33,6 +35,8 @@ export function CommitPanel({
   sessionId,
   root,
   onMenu,
+  onSettings,
+  run,
   oid,
   refs,
   onSelectOid,
@@ -178,6 +182,8 @@ export function CommitPanel({
                       disabled: file.status === "deleted",
                       onSelect: () => onOpenFile(file, "blame"),
                     },
+                    "separator",
+                    ...openFileItems({ sessionId, run, onSettings }, file),
                     "separator",
                     ...copyPathItems(root, [file.path]),
                   ],

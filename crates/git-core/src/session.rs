@@ -69,6 +69,28 @@ impl Session {
         &self.dir
     }
 
+    pub fn working_file(&self, path: &str) -> Result<PathBuf> {
+        if path.is_empty() || self.repo.work_dir().is_none() {
+            return Err(Error::Refused("No working tree path to open.".into()));
+        }
+        #[cfg(windows)]
+        let path = &path.replace('/', "\\");
+        let file = std::path::absolute(worktree::safe_join(&self.dir, path)?)?;
+        let resolved = file.canonicalize().map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                Error::Refused(format!("{path} is not in the working tree any more."))
+            } else {
+                e.into()
+            }
+        })?;
+        if !resolved.starts_with(self.dir.canonicalize()?) {
+            return Err(Error::Refused(format!(
+                "{path} points outside the working tree."
+            )));
+        }
+        Ok(file)
+    }
+
     /// Makes commits as `identity`, or as configured in git with `None`.
     pub fn set_identity(&self, identity: Option<Identity>) {
         self.git.set_identity(identity);

@@ -493,6 +493,20 @@ const copy = (text: string): MenuItem => ({
   onSelect: () => void navigator.clipboard?.writeText(text),
 });
 
+export function copyPathItems(root: string, paths: string[]): MenuItem[] {
+  const base = root.replace(/[\\/]$/, "");
+  return [
+    { label: "Copy path", onSelect: () => void navigator.clipboard?.writeText(paths.join("\n")) },
+    {
+      label: "Copy full path",
+      onSelect: () => {
+        const full = paths.map((path) => `${base}/${path}`.replace(/\//g, "\\"));
+        void navigator.clipboard?.writeText(full.join("\n"));
+      },
+    },
+  ];
+}
+
 /** Menu for a commit row in the graph. */
 export function commitMenu(ctx: ActionContext, row: GraphRow): MenuItem[] {
   if (row.isStash) return [copy(row.oid)];

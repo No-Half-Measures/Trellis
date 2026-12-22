@@ -11,6 +11,10 @@ Point at a file to stage, discard or stash it. To stage part of it, open the
 file, then use **Stage hunk**, or click single lines and choose **Stage
 lines**. `Shift`+click selects a range.
 
+Right-click a file here or in a commit to see its history, check blame or
+copy its path. You can also right-click several selected changes to stage,
+unstage, stash or discard them together.
+
 Discarded changes can be brought back with [Undo](./undo).
 
 ## Commit
@@ -28,4 +32,5 @@ Your Git hooks run as usual, and their output is shown.
 **Stash** in the toolbar puts all changes aside, including new files, and
 **Pop** brings the newest stash back. The others are listed on the left.
 
-Use the arrow next to **Stash** to add a message or leave untracked files in place.
+Use the arrow next to **Stash** to add a message or leave untracked files
+in place.

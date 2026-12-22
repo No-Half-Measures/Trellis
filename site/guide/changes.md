@@ -27,3 +27,5 @@ Your Git hooks run as usual, and their output is shown.
 
 **Stash** in the toolbar puts all changes aside, including new files, and
 **Pop** brings the newest stash back. The others are listed on the left.
+
+Use the arrow next to **Stash** to add a message or leave untracked files in place.

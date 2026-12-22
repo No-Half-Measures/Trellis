@@ -239,13 +239,10 @@ export function RepoView(props: Props) {
   const shortcuts = useShortcuts();
   const conflicted =
     workFile !== null && (status.data?.conflicted.some((f) => f.path === workFile.path) ?? false);
-  const changes = status.data
-    ? new Set(
-        [...status.data.staged, ...status.data.unstaged, ...status.data.conflicted].map(
-          (f) => f.path,
-        ),
-      ).size
-    : 0;
+  const changedFiles = status.data
+    ? [...status.data.staged, ...status.data.unstaged, ...status.data.conflicted]
+    : [];
+  const changes = new Set(changedFiles.map((f) => f.path)).size;
 
   const run: Run = async <T,>(label: string, fn: () => Promise<T>, opts?: RunOptions<T>) => {
     setBusy(label);
@@ -629,6 +626,13 @@ export function RepoView(props: Props) {
           success: () => "Stashed changes",
         }),
     ),
+    "changes.stashNamed": write(changes > 0, () =>
+      setDialog({
+        kind: "stash",
+        files: null,
+        onlyUntracked: changedFiles.every((f) => f.status === "untracked"),
+      }),
+    ),
     "changes.pop": write(
       refs.data?.stashes.length,
       () => refs.data && void stashAction(refs.data.stashes[0], "pop"),
@@ -914,10 +918,15 @@ export function RepoView(props: Props) {
             <ToolbarIcon name="branch" />
             <span className="tool-label">Branch</span>
           </button>
-          <button {...tool("changes.stash", "Stash all changes, including untracked files")}>
-            <ToolbarIcon name="stash" />
-            <span className="tool-label">Stash</span>
-          </button>
+          <span className="split-button">
+            <button {...tool("changes.stash", "Stash all changes, including untracked files")}>
+              <ToolbarIcon name="stash" />
+              <span className="tool-label">Stash</span>
+            </button>
+            <button {...tool("changes.stashNamed", "Stash with a message…")}>
+              <ToolbarIcon name="chevron" />
+            </button>
+          </span>
           <button {...tool("changes.pop", "Apply and drop the newest stash")}>
             <ToolbarIcon name="pop" />
             <span className="tool-label">Pop</span>

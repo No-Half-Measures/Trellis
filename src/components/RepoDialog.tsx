@@ -10,10 +10,11 @@ import {
   splitRemoteRef,
   type ActionContext,
 } from "../lib/repoActions";
-import type { BranchRef, HostedRepo, MergeMode, Remote, ResetMode } from "../lib/types";
+import type { BranchRef, HostedRepo, MergeMode, Remote, ResetMode, StatusFile } from "../lib/types";
 import { Modal } from "./Modal";
 
 export type DialogSpec =
+  | { kind: "stash"; files: StatusFile[] | null; onlyUntracked: boolean }
   | { kind: "createBranch"; start: string; label: string }
   | { kind: "renameBranch"; name: string }
   | { kind: "createTag"; target: string; label: string }
@@ -64,6 +65,7 @@ const initialName = (spec: DialogSpec) => {
 export function RepoDialog({ ctx, spec, onClose }: Props) {
   const { sessionId: id, run, runNetwork, onOutcome } = ctx;
   const [name, setName] = useState(() => initialName(spec));
+  const [includeUntracked, setIncludeUntracked] = useState(true);
   const [url, setUrl] = useState(spec.kind === "editRemote" ? (spec.remote.fetchUrl ?? "") : "");
   const [remote, setRemote] = useState(
     () =>
@@ -103,6 +105,20 @@ export function RepoDialog({ ctx, spec, onClose }: Props) {
     const n = name.trim();
     let ok: unknown;
     switch (spec.kind) {
+      case "stash":
+        if (!valid) return;
+        ok = await run(
+          "Stashing",
+          () =>
+            commands.stashPush(id, {
+              message: n || null,
+              paths: spec.files?.map((f) => f.path),
+              includeUntracked:
+                spec.files?.some((f) => f.status === "untracked") ?? includeUntracked,
+            }),
+          { refs: true, success: () => "Stashed changes" },
+        );
+        break;
       case "createBranch":
         ok = await run(
           "Creating branch",
@@ -270,6 +286,29 @@ export function RepoDialog({ ctx, spec, onClose }: Props) {
   );
 
   switch (spec.kind) {
+    case "stash":
+      title = spec.files
+        ? `Stash ${spec.files.length} file${spec.files.length === 1 ? "" : "s"}`
+        : "Stash changes";
+      action = "Stash";
+      valid = spec.files ? spec.files.length > 0 : !spec.onlyUntracked || includeUntracked;
+      body = (
+        <>
+          {nameField("Message (optional)")}
+          {!spec.files && (
+            <label className="toggle">
+              <input
+                type="checkbox"
+                checked={includeUntracked}
+                onChange={(e) => setIncludeUntracked(e.currentTarget.checked)}
+              />
+              Include untracked files
+            </label>
+          )}
+          {!spec.files && !valid && <p className="muted">Only untracked files have changed.</p>}
+        </>
+      );
+      break;
     case "createBranch":
       title = "Create branch";
       action = "Create";

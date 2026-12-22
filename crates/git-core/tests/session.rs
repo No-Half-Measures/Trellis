@@ -536,7 +536,7 @@ mod working_tree {
         assert_eq!(status.unstaged[0].path, "a.txt");
         s.unstage(&paths).unwrap();
         s.stash_push(&StashOptions {
-            message: None,
+            message: Some("selected files".into()),
             include_untracked: true,
             paths: paths.clone(),
         })
@@ -544,8 +544,9 @@ mod working_tree {
         assert_eq!(lines(&f, "a.txt"), "keep\n");
         assert_eq!(lines(&f, "[a].txt"), "original\n");
         assert!(!f.path().join("new.txt").exists());
-        let oid = s.refs().unwrap().stashes[0].oid.clone();
-        s.stash_action(0, &oid, StashAction::Pop).unwrap();
+        let stash = &s.refs().unwrap().stashes[0];
+        assert!(stash.message.contains("selected files"));
+        s.stash_action(0, &stash.oid, StashAction::Pop).unwrap();
         let mut selected = s.status().unwrap().unstaged;
         selected.retain(|file| paths.contains(&file.path));
         assert_eq!(selected.len(), 2);
@@ -600,6 +601,23 @@ mod working_tree {
         assert_ne!(r.oid, r2.oid);
         assert_eq!(f.run(&["rev-list", "--count", "HEAD"]), "1");
         assert!(s.commit("  \n", &CommitOptions::default()).is_err());
+    }
+
+    #[test]
+    fn stash_can_leave_untracked_files_in_place() {
+        let f = Fixture::new();
+        f.commit("a.txt", "a\n", "c1");
+        f.write("a.txt", "b\n");
+        f.write("u.txt", "u\n");
+        let s = f.session();
+        s.stash_push(&StashOptions {
+            include_untracked: false,
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(lines(&f, "a.txt"), "a\n");
+        assert_eq!(lines(&f, "u.txt"), "u\n");
+        assert_eq!(s.refs().unwrap().stashes.len(), 1);
     }
 
     #[test]
@@ -1745,7 +1763,13 @@ mod undo {
         f.commit("a.txt", "one\n", "c1");
         let s = f.session();
         f.write("a.txt", "wip\n");
-        s.stash_push(&StashOptions::default()).unwrap();
+        s.stash_push(&StashOptions {
+            message: Some("work in progress".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        let message = s.refs().unwrap().stashes[0].message.clone();
+        assert!(message.contains("work in progress"));
         let oid = f.run(&["rev-parse", "stash@{0}"]);
         s.stash_action(0, &oid, StashAction::Drop).unwrap();
         assert!(f.run(&["stash", "list"]).is_empty());
@@ -1757,6 +1781,7 @@ mod undo {
         assert_eq!(read(&f, "a.txt").as_deref(), Some("wip\n"));
         s.redo().unwrap();
         assert_eq!(f.run(&["rev-parse", "stash@{0}"]), oid);
+        assert_eq!(s.refs().unwrap().stashes[0].message, message);
         assert_eq!(read(&f, "a.txt").as_deref(), Some("one\n"));
     }
 

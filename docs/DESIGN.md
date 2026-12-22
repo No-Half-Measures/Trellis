@@ -29,8 +29,8 @@ trackers or team dashboards.
 
 ## Feature inventory
 
-Mapped from GitKraken Desktop's Git features. Phases refer to
-[ROADMAP.md](ROADMAP.md).
+Mapped from GitKraken Desktop's Git features. Phases are the order they were
+planned in for 1.0. What is still missing is in [ROADMAP.md](ROADMAP.md).
 
 | Area | Trellis feature | Phase |
 | --- | --- | --- |

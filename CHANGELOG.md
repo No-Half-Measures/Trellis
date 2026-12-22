@@ -3,6 +3,19 @@
 Each version has a section named after it, which becomes the text of its
 release and of the update notice in the app.
 
+## 1.3.0
+
+You can select several changed files at once with Ctrl+click or Shift+click,
+then stage, unstage, stash or discard them together.
+
+Trellis does much less work in the background. A fetch that finds nothing new
+no longer reloads the repository, and tabs you are not looking at wait until
+you open them to load or refresh. A tab restored at startup starts fetching
+automatically once you have opened it.
+
+The commit graph stays on screen and keeps its scroll position while it
+refreshes, and no longer jumps when uncommitted changes appear or disappear.
+
 ## 1.2.0
 
 You can drag tabs to reorder them or move them with Ctrl+Shift+PageUp/PageDown,

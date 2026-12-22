@@ -17,7 +17,7 @@ latest version before reporting a problem if you can do so safely.
 ## Verifying downloads
 
 Use the [official releases](https://github.com/No-Half-Measures/Trellis/releases).
-Compare the installer hash from `Get-FileHash .\Trellis_1.2.0_x64-setup.exe`
+Compare the installer hash from `Get-FileHash .\Trellis_1.3.0_x64-setup.exe`
 with the matching entry in `SHA256SUMS`. If the hashes differ, do not run
 the installer.
 

@@ -7,8 +7,7 @@ Sizes are rough: S is a day or two of work, M is up to a week, L is longer.
 
 ## Next release
 
-- [ ] **Changed-file filter** (S), then a **tree view** (M), for uncommitted
-      changes and commits.
+- [ ] **Tree view** (M) for uncommitted changes and commits.
 - [ ] **Word highlights and syntax colors** in the staging view (M).
 - [ ] **Saved commit drafts** (S–M): keep an unfinished message after closing
       the tab or the app.

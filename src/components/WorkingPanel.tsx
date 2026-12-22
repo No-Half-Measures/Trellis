@@ -6,6 +6,7 @@ import { copyPathItems, openFileItems } from "../lib/repoActions";
 import { useShortcuts } from "../lib/shortcuts";
 import type { DiffSide, Run, StatusFile, WorkingStatus } from "../lib/types";
 import type { MenuItem, MenuState } from "./ContextMenu";
+import { FileFilter, fileMatcher } from "./FileFilter";
 
 const SUMMARY_SOFT = 50;
 const SUMMARY_HARD = 72;
@@ -72,7 +73,17 @@ export function WorkingPanel(props: Props) {
   /** HEAD's message as loaded for amend, to tell whether the user edited it. */
   const [loaded, setLoaded] = useState<string | null>(null);
 
-  const { staged, unstaged, conflicted } = status;
+  const [filter, setFilter] = useState("");
+  const matches = fileMatcher(filter);
+  const visible = matches
+    ? {
+        staged: status.staged.filter(matches),
+        unstaged: status.unstaged.filter(matches),
+        conflicted: status.conflicted.filter(matches),
+      }
+    : status;
+  const { staged, unstaged, conflicted } = visible;
+  const scope = matches ? "shown" : "all";
   const [selection, setSelection] = useState<{
     preview: WorkingFile;
     anchor: string;
@@ -80,10 +91,14 @@ export function WorkingPanel(props: Props) {
   } | null>(null);
   // Closing the diff or opening another file outside this list ends the selection.
   const paths = selection?.preview === open ? selection.paths : new Set(open ? [open.path] : []);
-  const selectedFiles = open ? status[open.side].filter((f) => paths.has(f.path)) : [];
+  const selectedFiles = open ? visible[open.side].filter((f) => paths.has(f.path)) : [];
   const bulkSide = selectedFiles.length > 1 ? open?.side : undefined;
+  const count = (side: DiffSide | "conflicted") => {
+    if (bulkSide === side) return `${selectedFiles.length} selected`;
+    return matches ? `${visible[side].length} of ${status[side].length}` : visible[side].length;
+  };
   const hasSubmodule = selectedFiles.some((f) => f.submodule);
-  if (selection && selection.preview !== open) {
+  if (selection && (selection.preview !== open || (matches && selectedFiles.length === 0))) {
     setSelection(null);
   } else if (selection && selectedFiles.length !== paths.size) {
     // Keep surviving selections across refreshes without reselecting paths that reappear.
@@ -91,14 +106,14 @@ export function WorkingPanel(props: Props) {
   }
 
   const selectFile = (side: DiffSide, i: number, e?: MouseEvent) => {
-    const files = status[side];
+    const files = visible[side];
     const file = files[i];
     const sameSide = open?.side === side;
     const toggle = sameSide && (e?.ctrlKey || e?.metaKey);
     const anchor = sameSide ? (selection?.anchor ?? open.path) : null;
     const start = files.findIndex((f) => f.path === anchor);
     const range = e?.shiftKey && start >= 0;
-    const next = new Set(toggle ? paths : []);
+    const next = new Set(toggle ? selectedFiles.map((f) => f.path) : []);
     if (range) {
       for (const f of files.slice(Math.min(start, i), Math.max(start, i) + 1)) next.add(f.path);
     } else if (!next.delete(file.path)) {
@@ -118,7 +133,10 @@ export function WorkingPanel(props: Props) {
   const message = body.trim() ? `${summary.trim()}\n\n${body.trimEnd()}` : summary.trim();
   const longLines = body.split("\n").filter((l) => l.length > BODY_WIDTH).length;
   const canCommit =
-    !busy && summary.trim() !== "" && conflicted.length === 0 && (amend || staged.length > 0);
+    !busy &&
+    summary.trim() !== "" &&
+    status.conflicted.length === 0 &&
+    (amend || status.staged.length > 0);
 
   const toggleAmend = async (on: boolean) => {
     setAmend(on);
@@ -162,14 +180,19 @@ export function WorkingPanel(props: Props) {
   }));
   const shortcuts = useShortcuts();
 
-  const stage = (paths: string[]) => run("Staging", () => commands.stageFiles(sessionId, paths));
-  const unstage = (files: StatusFile[]) =>
-    run("Unstaging", () =>
+  const stage = (paths: string[]) => {
+    if (matches && paths.length === 0) return;
+    return run("Staging", () => commands.stageFiles(sessionId, paths));
+  };
+  const unstage = (files: StatusFile[]) => {
+    if (matches && files.length === 0) return;
+    return run("Unstaging", () =>
       commands.unstageFiles(
         sessionId,
         files.flatMap((f) => (f.oldPath ? [f.path, f.oldPath] : [f.path])),
       ),
     );
+  };
   const discard = (files: StatusFile[]) =>
     run("Discarding", () => commands.discardFiles(sessionId, files));
   const ignore = (path: string) =>
@@ -226,7 +249,7 @@ export function WorkingPanel(props: Props) {
     }
     if (single) {
       const { headOid, onOpenHead } = props;
-      const path = pathAtHead(file, staged);
+      const path = pathAtHead(file, status.staged);
       const openHead = (mode: "history" | "blame") => {
         if (headOid && path) onOpenHead(headOid, path, mode);
       };
@@ -296,13 +319,18 @@ export function WorkingPanel(props: Props) {
   return (
     <div className="working-panel">
       <div className="working-lists">
-        {conflicted.length > 0 && (
+        {(matches || staged.length + unstaged.length + conflicted.length > 0) && (
+          <FileFilter value={filter} onChange={setFilter} />
+        )}
+        {status.conflicted.length > 0 && (
           <section>
             <h4 className="files-title">
-              <span className="error-text">Conflicted ({conflicted.length})</span>
+              <span className="error-text">Conflicted ({count("conflicted")})</span>
             </h4>
             <p className="muted small">
-              Click a file to resolve it here, or fix it in your editor and mark it resolved.
+              {conflicted.length === 0
+                ? "No files match."
+                : "Click a file to resolve it here, or fix it in your editor and mark it resolved."}
             </p>
             <ul className="file-list" onKeyDown={listKeys(".file-path")}>
               {conflicted.map((f, i) =>
@@ -321,8 +349,7 @@ export function WorkingPanel(props: Props) {
 
         <section>
           <h4 className={bulkSide === "unstaged" ? "files-title bulk-actions" : "files-title"}>
-            Unstaged (
-            {bulkSide === "unstaged" ? `${selectedFiles.length} selected` : unstaged.length})
+            Unstaged ({count("unstaged")})
             {bulkSide === "unstaged" ? (
               <span
                 className="title-actions"
@@ -344,15 +371,22 @@ export function WorkingPanel(props: Props) {
                   disabled={busy || discardable.length === 0}
                   onClick={() => void discard(discardable)}
                 >
-                  Discard all
+                  Discard {scope}
                 </button>
-                <button disabled={busy || unstaged.length === 0} onClick={() => stage([])}>
-                  Stage all
+                <button
+                  disabled={busy || unstaged.length === 0}
+                  onClick={() => stage(matches ? unstaged.map((f) => f.path) : [])}
+                >
+                  Stage {scope}
                 </button>
               </span>
             )}
           </h4>
-          {unstaged.length === 0 && <p className="muted small">No unstaged changes.</p>}
+          {unstaged.length === 0 && (
+            <p className="muted small">
+              {status.unstaged.length ? "No files match." : "No unstaged changes."}
+            </p>
+          )}
           <ul className="file-list" onKeyDown={listKeys(".file-path")}>
             {unstaged.map((f, i) =>
               fileRow(
@@ -398,17 +432,23 @@ export function WorkingPanel(props: Props) {
 
         <section>
           <h4 className={bulkSide === "staged" ? "files-title bulk-actions" : "files-title"}>
-            Staged ({bulkSide === "staged" ? `${selectedFiles.length} selected` : staged.length})
+            Staged ({count("staged")})
             <span className="title-actions">
               <button
                 disabled={busy || staged.length === 0}
-                onClick={() => unstage(bulkSide === "staged" ? selectedFiles : [])}
+                onClick={() =>
+                  unstage(bulkSide === "staged" ? selectedFiles : matches ? staged : [])
+                }
               >
-                {bulkSide === "staged" ? "Unstage" : "Unstage all"}
+                {bulkSide === "staged" ? "Unstage" : `Unstage ${scope}`}
               </button>
             </span>
           </h4>
-          {staged.length === 0 && <p className="muted small">Nothing staged.</p>}
+          {staged.length === 0 && (
+            <p className="muted small">
+              {status.staged.length ? "No files match." : "Nothing staged."}
+            </p>
+          )}
           <ul className="file-list" onKeyDown={listKeys(".file-path")}>
             {staged.map((f, i) =>
               fileRow(
@@ -483,9 +523,9 @@ export function WorkingPanel(props: Props) {
         >
           {amend
             ? "Amend previous commit"
-            : staged.length === 0
+            : status.staged.length === 0
               ? "Stage changes to commit"
-              : `Commit ${staged.length} file${staged.length === 1 ? "" : "s"}`}
+              : `Commit ${status.staged.length} file${status.staged.length === 1 ? "" : "s"}`}
         </button>
       </form>
     </div>

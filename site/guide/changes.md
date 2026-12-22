@@ -7,6 +7,9 @@ changes.
 
 ## Stage
 
+Use **Filter files** to narrow the lists by path. **Stage shown** stages
+only matching files, but a commit includes all staged files.
+
 Point at a file to stage, discard or stash it. To stage part of it, open the
 file, then use **Stage hunk**, or click single lines and choose **Stage
 lines**. `Shift`+click selects a range.

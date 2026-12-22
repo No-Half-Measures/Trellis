@@ -1036,8 +1036,20 @@ pre.error {
 }
 
 .file-filter {
-  width: 100%;
+  display: flex;
+  gap: 6px;
   margin: 8px 0;
+}
+
+.file-filter input {
+  flex: 1;
+  min-width: 0;
+}
+
+.file-filter button {
+  display: grid;
+  place-items: center;
+  padding: 4px;
 }
 
 .files-title {
@@ -1114,13 +1126,21 @@ pre.error {
   color: #c7891f;
 }
 
+.file-folder,
 .file-path {
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  direction: rtl;
   text-align: left;
+}
+
+.file-path {
+  direction: rtl;
+}
+
+.file-tree .file-path {
+  direction: ltr;
 }
 
 .line-stats {

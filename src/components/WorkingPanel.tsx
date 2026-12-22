@@ -6,6 +6,7 @@ import { copyPathItems, openFileItems } from "../lib/repoActions";
 import { useShortcuts } from "../lib/shortcuts";
 import type { DiffSide, Run, StatusFile, WorkingStatus } from "../lib/types";
 import type { MenuItem, MenuState } from "./ContextMenu";
+import { FileFolder, useFileRows } from "./FileFolder";
 import { FileFilter, fileMatcher } from "./FileFilter";
 
 const SUMMARY_SOFT = 50;
@@ -36,6 +37,8 @@ export interface CommitDraft {
 }
 
 interface Props {
+  tree: boolean;
+  onToggleTree: () => void;
   ref: Ref<CommitDraft>;
   sessionId: number;
   root: string;
@@ -65,7 +68,19 @@ function pathAtHead(file: StatusFile, staged: StatusFile[]): string | null {
 }
 
 export function WorkingPanel(props: Props) {
-  const { ref, sessionId, status, busy, run, onResetSubmodule, open, onOpen, onCommitted } = props;
+  const {
+    tree,
+    onToggleTree,
+    ref,
+    sessionId,
+    status,
+    busy,
+    run,
+    onResetSubmodule,
+    open,
+    onOpen,
+    onCommitted,
+  } = props;
   const [summary, setSummary] = useState("");
   const [body, setBody] = useState("");
   const [amend, setAmend] = useState(false);
@@ -83,6 +98,10 @@ export function WorkingPanel(props: Props) {
       }
     : status;
   const { staged, unstaged, conflicted } = visible;
+  const lists = {
+    staged: useFileRows(staged, tree, !!matches),
+    unstaged: useFileRows(unstaged, tree, !!matches),
+  };
   const scope = matches ? "shown" : "all";
   const [selection, setSelection] = useState<{
     preview: WorkingFile;
@@ -91,14 +110,20 @@ export function WorkingPanel(props: Props) {
   } | null>(null);
   // Closing the diff or opening another file outside this list ends the selection.
   const paths = selection?.preview === open ? selection.paths : new Set(open ? [open.path] : []);
-  const selectedFiles = open ? visible[open.side].filter((f) => paths.has(f.path)) : [];
+  const selectedFiles = open ? lists[open.side].rendered.filter((f) => paths.has(f.path)) : [];
   const bulkSide = selectedFiles.length > 1 ? open?.side : undefined;
   const count = (side: DiffSide | "conflicted") => {
     if (bulkSide === side) return `${selectedFiles.length} selected`;
     return matches ? `${visible[side].length} of ${status[side].length}` : visible[side].length;
   };
   const hasSubmodule = selectedFiles.some((f) => f.submodule);
-  if (selection && (selection.preview !== open || (matches && selectedFiles.length === 0))) {
+  const hiddenOpen =
+    open &&
+    paths.size > 0 &&
+    selectedFiles.length === 0 &&
+    status[open.side].some((f) => f.path === open.path) &&
+    !lists[open.side].rendered.some((f) => f.path === open.path);
+  if (selection && (selection.preview !== open || hiddenOpen)) {
     setSelection(null);
   } else if (selection && selectedFiles.length !== paths.size) {
     // Keep surviving selections across refreshes without reselecting paths that reappear.
@@ -106,7 +131,7 @@ export function WorkingPanel(props: Props) {
   }
 
   const selectFile = (side: DiffSide, i: number, e?: MouseEvent) => {
-    const files = visible[side];
+    const files = lists[side].rendered;
     const file = files[i];
     const sameSide = open?.side === side;
     const toggle = sameSide && (e?.ctrlKey || e?.metaKey);
@@ -180,16 +205,16 @@ export function WorkingPanel(props: Props) {
   }));
   const shortcuts = useShortcuts();
 
-  const stage = (paths: string[]) => {
-    if (matches && paths.length === 0) return;
-    return run("Staging", () => commands.stageFiles(sessionId, paths));
+  const stage = (paths: string[] | null) => {
+    if (paths?.length === 0) return;
+    return run("Staging", () => commands.stageFiles(sessionId, paths ?? []));
   };
-  const unstage = (files: StatusFile[]) => {
-    if (matches && files.length === 0) return;
+  const unstage = (files: StatusFile[] | null) => {
+    if (files?.length === 0) return;
     return run("Unstaging", () =>
       commands.unstageFiles(
         sessionId,
-        files.flatMap((f) => (f.oldPath ? [f.path, f.oldPath] : [f.path])),
+        files?.flatMap((f) => (f.oldPath ? [f.path, f.oldPath] : [f.path])) ?? [],
       ),
     );
   };
@@ -209,10 +234,10 @@ export function WorkingPanel(props: Props) {
       { refs: true },
     );
 
-  const fileMenu = (files: StatusFile[], side: DiffSide): MenuItem[] => {
+  const fileMenu = (files: StatusFile[], side: DiffSide, folder?: string): MenuItem[] => {
     const file = files[0];
-    const single = files.length === 1;
-    const count = single ? "" : ` ${files.length} files`;
+    const single = !folder && files.length === 1;
+    const count = single ? "" : files.length === 1 ? " 1 file" : ` ${files.length} files`;
     const names = files.map((f) => f.path);
     const items: MenuItem[] = [];
     if (file.status === "conflicted") {
@@ -265,10 +290,17 @@ export function WorkingPanel(props: Props) {
         ...openFileItems(props, file),
       );
     }
-    return [...items, "separator", ...copyPathItems(props.root, names)];
+    return [...items, "separator", ...copyPathItems(props.root, folder ? [folder] : names)];
   };
 
-  const fileRow = (f: StatusFile, side: DiffSide, i: number, actions: React.ReactNode) => {
+  const fileRow = (
+    f: StatusFile,
+    side: DiffSide,
+    i: number,
+    actions: React.ReactNode,
+    depth = 0,
+    first = i === 0,
+  ) => {
     const [dir, name] = splitPath(f.path);
     const [letter, cls] = STATUS[f.status];
     const current = open?.path === f.path && open.side === side;
@@ -278,7 +310,8 @@ export function WorkingPanel(props: Props) {
       selectable ? selectFile(side, i, e) : onOpen({ path: f.path, oldPath: f.oldPath, side });
     return (
       <li
-        key={f.path}
+        key={"file:" + f.path}
+        style={depth ? { paddingLeft: 14 + depth * 16 } : undefined}
         className={selected ? "selected" : undefined}
         title={f.oldPath ? `${f.oldPath} → ${f.path}` : f.path}
         onClick={select}
@@ -298,13 +331,13 @@ export function WorkingPanel(props: Props) {
         </span>
         <button
           className="row-button file-path"
-          tabIndex={i === 0 ? 0 : -1}
+          tabIndex={first ? 0 : -1}
           aria-current={current || undefined}
           aria-pressed={selectable ? selected : undefined}
         >
           <bdi>
-            <span className="muted">{dir}</span>
-            {name}
+            {(!tree || !selectable) && <span className="muted">{dir}</span>}
+            {tree && selectable && !name ? splitPath(dir.slice(0, -1))[1] + "/" : name}
           </bdi>
         </button>
         {!(selectable && bulkSide === side) && (
@@ -316,11 +349,46 @@ export function WorkingPanel(props: Props) {
     );
   };
 
+  const fileList = (side: DiffSide, actions: (f: StatusFile) => React.ReactNode) => {
+    const { rows, toggle } = lists[side];
+    let index = 0;
+    return (
+      <ul
+        className={tree ? "file-list file-tree" : "file-list"}
+        onKeyDown={listKeys(".file-path, .file-folder")}
+      >
+        {rows.map((row, i) => {
+          if ("file" in row)
+            return fileRow(row.file, side, index++, actions(row.file), row.depth, i === 0);
+          return (
+            <FileFolder
+              key={"folder:" + row.path}
+              row={row}
+              first={i === 0}
+              toggle={toggle}
+              onMenu={props.onMenu}
+              items={() => fileMenu(row.files, side, row.path)}
+            >
+              <button
+                disabled={busy}
+                onClick={() =>
+                  side === "staged" ? unstage(row.files) : stage(row.files.map((f) => f.path))
+                }
+              >
+                {side === "staged" ? "Unstage" : "Stage"}
+              </button>
+            </FileFolder>
+          );
+        })}
+      </ul>
+    );
+  };
+
   return (
     <div className="working-panel">
       <div className="working-lists">
         {(matches || staged.length + unstaged.length + conflicted.length > 0) && (
-          <FileFilter value={filter} onChange={setFilter} />
+          <FileFilter tree={tree} onToggleTree={onToggleTree} value={filter} onChange={setFilter} />
         )}
         {status.conflicted.length > 0 && (
           <section>
@@ -375,7 +443,7 @@ export function WorkingPanel(props: Props) {
                 </button>
                 <button
                   disabled={busy || unstaged.length === 0}
-                  onClick={() => stage(matches ? unstaged.map((f) => f.path) : [])}
+                  onClick={() => stage(matches ? unstaged.map((f) => f.path) : null)}
                 >
                   Stage {scope}
                 </button>
@@ -387,47 +455,40 @@ export function WorkingPanel(props: Props) {
               {status.unstaged.length ? "No files match." : "No unstaged changes."}
             </p>
           )}
-          <ul className="file-list" onKeyDown={listKeys(".file-path")}>
-            {unstaged.map((f, i) =>
-              fileRow(
-                f,
-                "unstaged",
-                i,
+          {fileList("unstaged", (f) => (
+            <>
+              {f.status === "untracked" && (
+                <button
+                  disabled={busy}
+                  title={`Add ${ignorePattern(f.path)} to .gitignore`}
+                  onClick={() => ignore(f.path)}
+                >
+                  Ignore
+                </button>
+              )}
+              {f.submodule ? (
+                <button
+                  disabled={busy}
+                  title="Check out the recorded commit"
+                  onClick={() => onResetSubmodule(f.path)}
+                >
+                  Reset
+                </button>
+              ) : (
                 <>
-                  {f.status === "untracked" && (
-                    <button
-                      disabled={busy}
-                      title={`Add ${ignorePattern(f.path)} to .gitignore`}
-                      onClick={() => ignore(f.path)}
-                    >
-                      Ignore
-                    </button>
-                  )}
-                  {f.submodule ? (
-                    <button
-                      disabled={busy}
-                      title="Check out the recorded commit"
-                      onClick={() => onResetSubmodule(f.path)}
-                    >
-                      Reset
-                    </button>
-                  ) : (
-                    <>
-                      <button disabled={busy} title="Stash this file" onClick={() => stash([f])}>
-                        Stash
-                      </button>
-                      <button disabled={busy} onClick={() => void discard([f])}>
-                        Discard
-                      </button>
-                    </>
-                  )}
-                  <button disabled={busy} onClick={() => stage([f.path])}>
-                    Stage
+                  <button disabled={busy} title="Stash this file" onClick={() => stash([f])}>
+                    Stash
                   </button>
-                </>,
-              ),
-            )}
-          </ul>
+                  <button disabled={busy} onClick={() => void discard([f])}>
+                    Discard
+                  </button>
+                </>
+              )}
+              <button disabled={busy} onClick={() => stage([f.path])}>
+                Stage
+              </button>
+            </>
+          ))}
         </section>
 
         <section>
@@ -437,7 +498,7 @@ export function WorkingPanel(props: Props) {
               <button
                 disabled={busy || staged.length === 0}
                 onClick={() =>
-                  unstage(bulkSide === "staged" ? selectedFiles : matches ? staged : [])
+                  unstage(bulkSide === "staged" ? selectedFiles : matches ? staged : null)
                 }
               >
                 {bulkSide === "staged" ? "Unstage" : `Unstage ${scope}`}
@@ -449,18 +510,11 @@ export function WorkingPanel(props: Props) {
               {status.staged.length ? "No files match." : "Nothing staged."}
             </p>
           )}
-          <ul className="file-list" onKeyDown={listKeys(".file-path")}>
-            {staged.map((f, i) =>
-              fileRow(
-                f,
-                "staged",
-                i,
-                <button disabled={busy} onClick={() => unstage([f])}>
-                  Unstage
-                </button>,
-              ),
-            )}
-          </ul>
+          {fileList("staged", (f) => (
+            <button disabled={busy} onClick={() => unstage([f])}>
+              Unstage
+            </button>
+          ))}
         </section>
       </div>
 

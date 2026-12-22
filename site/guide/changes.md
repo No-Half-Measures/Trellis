@@ -7,6 +7,9 @@ changes.
 
 ## Stage
 
+Choose **Show as a tree** next to **Filter files** to group files by folder.
+Point at a folder to stage or unstage all matching files inside it.
+
 Use **Filter files** to narrow the lists by path. **Stage shown** stages
 only matching files, but a commit includes all staged files.
 

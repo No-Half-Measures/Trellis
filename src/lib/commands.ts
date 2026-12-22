@@ -59,6 +59,7 @@ export const COMMANDS = {
   "op.continue": command("Operation", "Continue merge, rebase, cherry-pick or revert"),
   "op.skip": command("Operation", "Skip this commit"),
   "op.abort": command("Operation", "Abort…"),
+  "view.fileTree": command("View", "Show changed files as a tree or a list"),
   "view.terminal": command("View", "Show or hide terminal", "Ctrl+`"),
   "view.remotes": command("View", "Show or hide remote branches"),
   "view.tags": command("View", "Show or hide tags"),

@@ -5,6 +5,7 @@ row above them.
 
 Select a commit to see its message, author and files. Click a file for its
 diff, or choose **History** or **Blame** next to it.
+Use **Filter files** to find a path in a commit with several files.
 
 ## Show less
 

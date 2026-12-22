@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { commands } from "../bindings";
 import { fullDate, initials, personColor, relativeTime, shortOid, splitPath } from "../lib/format";
 import { listKeys } from "../lib/listKeys";
@@ -6,6 +7,7 @@ import type { CommitDetails, CommitStats, FileChange, FileStat, Run } from "../l
 import { useAsync } from "../lib/useAsync";
 import { AiToolLogo } from "./AiToolLogo";
 import type { MenuState } from "./ContextMenu";
+import { FileFilter, fileMatcher } from "./FileFilter";
 import { ToolbarIcon } from "./ToolbarIcon";
 
 export type FileMode = "diff" | "file" | "history" | "blame";
@@ -43,6 +45,7 @@ export function CommitPanel({
   onOpenFile,
   openPath,
 }: Props) {
+  const [filter, setFilter] = useState("");
   const { data, error, loading } = useAsync<CommitDetails>(`${sessionId}:${oid}`, () =>
     commands.commitDetails(sessionId, oid),
   );
@@ -56,6 +59,8 @@ export function CommitPanel({
   if (loading || !data) return <p className="hint">Loading…</p>;
 
   const { author, committer } = data;
+  const matches = fileMatcher(filter);
+  const files = matches ? data.files.filter(matches) : data.files;
   const samePerson = author.email.toLowerCase() === committer.email.toLowerCase();
   const authored = relativeTime(author.time);
   const committed = relativeTime(committer.time);
@@ -148,6 +153,7 @@ export function CommitPanel({
       <hr className="commit-divider" />
       <h4 className="files-title">
         <span>
+          {matches && `${files.length} OF `}
           {data.files.length} {data.files.length === 1 ? "FILE" : "FILES"} CHANGED
           {data.parents.length > 1 && " (vs. first parent)"}
         </span>
@@ -161,8 +167,10 @@ export function CommitPanel({
           </span>
         )}
       </h4>
+      {data.files.length > 1 && <FileFilter value={filter} onChange={setFilter} />}
+      {matches && files.length === 0 && <p className="muted small">No files match.</p>}
       <ul className="file-list" onKeyDown={listKeys(".file-path")}>
-        {data.files.map((file, i) => {
+        {files.map((file, i) => {
           const [dir, name] = splitPath(file.path);
           const [letter, cls] = STATUS[file.status];
           return (

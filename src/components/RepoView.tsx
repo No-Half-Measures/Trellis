@@ -1228,6 +1228,7 @@ export function RepoView(props: Props) {
         {status.error && wip && <p className="error">{status.error}</p>}
         {wip ? null : selected ? (
           <CommitPanel
+            key={selected.oid}
             run={run}
             onSettings={props.onSettings}
             sessionId={id}

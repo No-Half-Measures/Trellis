@@ -5,6 +5,8 @@ release and of the update notice in the app.
 
 ## Unreleased
 
+You can filter changed files by path in uncommitted changes and commits.
+
 You can now name a stash and choose whether to include untracked files.
 
 You can right-click a file in your changes or in a commit to see its history,

@@ -1973,6 +1973,7 @@ mod worktrees {
 mod lfs {
     use super::*;
     use git_core::{DiffSide, MergeMode, Resolution};
+    use std::time::{Duration, Instant};
 
     fn fixture() -> Fixture {
         let f = Fixture::new();
@@ -2046,7 +2047,15 @@ mod lfs {
         let files = || s.lfs_info().unwrap().files;
         assert!(files()[0].downloaded);
         delete_objects(&f);
-        assert!(!files()[0].downloaded);
+        // Windows may report the object for a moment after deletion.
+        let start = Instant::now();
+        while files()[0].downloaded {
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "Git LFS still reports a.dat as downloaded 10 seconds after deletion"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
         assert!(matches!(
             s.file_at(&first, "a.dat").unwrap(),
             BlobContent::LfsPointer { size: 4 }

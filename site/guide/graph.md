@@ -7,6 +7,12 @@ Select a commit to see its message, author and files. Click a file for its
 diff, or choose **History** or **Blame** next to it.
 Use **Filter files** to find a path, or **Show as a tree** to browse by folder.
 
+## Select several commits
+
+Select a commit, then hold `Shift` and click another one on the same line of
+history. You can [squash or drop](./rebase.md#quick-edits) the selected
+commits together.
+
 ## Compare
 
 Select a commit, then hold `Ctrl` and click a second commit or the **// WIP**

@@ -1311,12 +1311,12 @@ mod branches_and_history {
         })
         .unwrap();
 
-        let out = s.rebase("refs/heads/main", false, false).unwrap();
+        let out = s.rebase("refs/heads/main", false, false, false).unwrap();
         assert!(!out.stopped && !out.conflicts, "{}", out.output);
         assert_eq!(f.run(&["rev-parse", "HEAD~1"]), m1);
         assert_eq!(f.run(&["log", "-1", "--format=%s"]), "f1");
         // Another rebase while idle and up to date is a no-op, not an error.
-        assert!(!s.rebase(&m1, false, false).unwrap().stopped);
+        assert!(!s.rebase(&m1, false, false, false).unwrap().stopped);
     }
 
     #[test]
@@ -1352,13 +1352,13 @@ mod branches_and_history {
         })
         .unwrap();
 
-        s.rebase("refs/heads/base", false, true).unwrap();
+        s.rebase("refs/heads/base", false, true, false).unwrap();
         assert_eq!(
             f.run(&["rev-list", "--count", "--merges", &format!("{b1}..HEAD")]),
             "1"
         );
         s.reset(&merged, ResetMode::Hard).unwrap();
-        s.rebase("refs/heads/base", false, false).unwrap();
+        s.rebase("refs/heads/base", false, false, false).unwrap();
         assert_eq!(
             f.run(&["rev-list", "--count", "--merges", &format!("{b1}..HEAD")]),
             "0"
@@ -1397,7 +1397,7 @@ fixup {y} y
         );
         let s = f.session();
 
-        let out = s.rebase(&c1, true, false).unwrap();
+        let out = s.rebase(&c1, true, false, false).unwrap();
         assert!(!out.stopped, "{}", out.output);
         assert_eq!(
             f.run(&["log", "--format=%s", &format!("{c1}..HEAD")]),
@@ -1440,7 +1440,7 @@ pick {y} y
         );
         let s = f.session();
 
-        let out = s.rebase(&c1, true, false).unwrap();
+        let out = s.rebase(&c1, true, false, false).unwrap();
         assert!(out.stopped && !out.conflicts, "{}", out.output);
         assert_eq!(s.op_state().map(|o| o.kind), Some(OpKind::Rebase));
         let out = s.op_control(OpControl::Continue).unwrap();
@@ -1462,7 +1462,10 @@ pick {y} y
         f.run(&["config", "sequence.editor", "false"]);
         let s = f.session();
 
-        assert!(matches!(s.rebase(&c1, true, false), Err(Error::Cancelled)));
+        assert!(matches!(
+            s.rebase(&c1, true, false, false),
+            Err(Error::Cancelled)
+        ));
         assert_eq!(s.op_state(), None);
         assert_eq!(head(&f), x);
     }
@@ -1504,7 +1507,7 @@ pick {y} y
 ",
         );
 
-        let out = s.rebase("refs/heads/main", false, false).unwrap();
+        let out = s.rebase("refs/heads/main", false, false, false).unwrap();
         assert!(out.stopped && out.conflicts, "{}", out.output);
         f.write(
             "a.txt",
@@ -2643,4 +2646,633 @@ fn a_session_can_be_paused_once() {
     assert!(session.pause().is_none());
     drop(paused);
     assert!(session.pause().is_some());
+}
+
+mod history_edits {
+    use super::*;
+    use git_core::{Error, HistoryEdit::*};
+
+    fn hook(f: &Fixture, name: &str) {
+        let path = f.path().join(".git/hooks").join(name);
+        std::fs::write(&path, "#!/bin/sh\necho rejected >&2\nexit 1\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    #[test]
+    fn reword_preserves_author_files_and_staging() {
+        let f = Fixture::new();
+        f.commit("a", "base", "base");
+        let oid = f.commit("a", "old", "old");
+        f.run(&["config", "user.name", "Bob"]);
+        f.run(&["config", "user.email", "bob@example.invalid"]);
+        f.run(&["commit", "--allow-empty", "-m", "empty"]);
+        let head = f.commit("b", "later", "later");
+        let author = || f.run(&["show", "-s", "--format=%an %ae %aI", "HEAD~2"]);
+        let original = author();
+        f.write("a", "staged");
+        f.run(&["add", "a"]);
+        f.write("a", "working\n");
+        f.write("new", "untracked");
+        let status = || f.run(&["status", "--porcelain"]);
+        let before = status();
+        let s = f.session();
+        let message = "subject\n\n# keep this\nbody";
+        let out = s
+            .edit_history(Reword {
+                oid: oid.clone(),
+                message: message.into(),
+            })
+            .unwrap();
+        assert_eq!(out.unwrap(), f.run(&["rev-parse", "HEAD~2"]));
+        assert_eq!(author(), original);
+        assert_eq!(f.run(&["show", "-s", "--format=%B", "HEAD~2"]), message);
+        assert_eq!(f.run(&["log", "-2", "--format=%s"]), "later\nempty");
+        assert_eq!(status(), before);
+        assert_eq!(f.run(&["show", ":a"]), "staged");
+        assert_eq!(std::fs::read(f.path().join("a")).unwrap(), b"working\n");
+        assert_eq!(std::fs::read(f.path().join("new")).unwrap(), b"untracked");
+        let rewritten = f.run(&["rev-parse", "HEAD"]);
+        assert_eq!(s.undo().unwrap(), format!("Reword {}", &oid[..7]));
+        assert_eq!(f.run(&["rev-parse", "HEAD"]), head);
+        assert_eq!(status(), before);
+        s.redo().unwrap();
+        assert_eq!(f.run(&["rev-parse", "HEAD"]), rewritten);
+        assert_eq!(status(), before);
+    }
+
+    #[test]
+    fn reword_preserves_sparse_and_assumed_unchanged_files() {
+        let f = Fixture::new();
+        std::fs::create_dir(f.path().join("in")).unwrap();
+        let oid = f.commit("outside", "excluded", "root");
+        f.commit("in/quiet", "unchanged", "inside");
+        f.commit("in/file", "initial", "tip");
+        f.run(&["sparse-checkout", "set", "--no-cone", "/in/"]);
+        f.run(&["update-index", "--assume-unchanged", "in/quiet"]);
+        f.write("in/quiet", "local");
+        f.write("in/file", "staged");
+        f.run(&["add", "in/file"]);
+        let flags = f.run(&["ls-files", "-v"]);
+        let status = f.run(&["status", "--porcelain"]);
+        assert!(flags.contains("S outside") && flags.contains("h in/quiet"));
+        f.session()
+            .edit_history(Reword {
+                oid,
+                message: "renamed".into(),
+            })
+            .unwrap();
+        assert_eq!(std::fs::read(f.path().join("in/quiet")).unwrap(), b"local");
+        assert_eq!(f.run(&["ls-files", "-v"]), flags);
+        assert_eq!(f.run(&["status", "--porcelain"]), status);
+    }
+
+    #[test]
+    fn reword_root_and_tip() {
+        let f = Fixture::new();
+        let root = f.commit("a", "one", "one");
+        let head = f.commit("b", "two", "two");
+        let s = f.session();
+        assert!(matches!(
+            s.edit_history(Reword {
+                oid: head.clone(),
+                message: " \n".into()
+            }),
+            Err(Error::Refused(_))
+        ));
+        for (oid, message) in [(head, "tip"), (root, "root")] {
+            s.edit_history(Reword {
+                oid,
+                message: message.into(),
+            })
+            .unwrap();
+        }
+        assert_eq!(f.run(&["log", "--format=%s"]), "tip\nroot");
+    }
+
+    #[test]
+    fn hook_failure_leaves_index_unchanged() {
+        let f = Fixture::new();
+        let oid = f.commit("a", "one", "one");
+        let head = f.commit("b", "two", "two");
+        f.write("a", "staged");
+        f.run(&["add", "a"]);
+        f.write("a", "working");
+        let index = f.run(&["write-tree"]);
+        let status = f.run(&["status", "--porcelain"]);
+        hook(&f, "commit-msg");
+        let s = f.session();
+        let err = s
+            .edit_history(Reword {
+                oid,
+                message: "new".into(),
+            })
+            .unwrap_err();
+        assert!(matches!(err, Error::Command{stderr,..} if stderr.contains("rejected")));
+        assert_eq!(f.run(&["rev-parse", "HEAD"]), head);
+        assert_eq!(f.run(&["write-tree"]), index);
+        assert_eq!(f.run(&["status", "--porcelain"]), status);
+        assert_eq!(std::fs::read(f.path().join("a")).unwrap(), b"working");
+        assert!(s.op_state().is_none());
+        assert!(s.undo_state().undo.is_none());
+    }
+
+    #[test]
+    fn squash_and_update_stacked_refs() {
+        for enabled in [true, false] {
+            let f = Fixture::new();
+            f.run(&["config", "rebase.updateRefs", &enabled.to_string()]);
+            f.commit("base", "base", "base");
+            let a = f.commit("a", "a", "a");
+            let b = f.commit("b", "b", "b");
+            f.run(&["branch", "stack"]);
+            let other = tempfile::tempdir().unwrap();
+            f.run(&[
+                "worktree",
+                "add",
+                "-b",
+                "checked",
+                other.path().to_str().unwrap(),
+            ]);
+            f.run(&["branch", "rebasing"]);
+            let linked = tempfile::tempdir().unwrap();
+            let path = linked.path().to_str().unwrap();
+            f.run(&["worktree", "add", "--detach", path]);
+            let git_dir = f.run(&["-C", path, "rev-parse", "--absolute-git-dir"]);
+            let rebase = Path::new(&git_dir).join("rebase-merge");
+            std::fs::create_dir(&rebase).unwrap();
+            std::fs::write(rebase.join("head-name"), "refs/heads/rebasing\n").unwrap();
+            let c = f.commit("c", "c", "c");
+            f.commit("d", "d", "d");
+            let tree = f.run(&["rev-parse", "HEAD^{tree}"]);
+            let s = f.session();
+            let squash = |oids| {
+                s.edit_history(Squash {
+                    oids,
+                    message: "combined".into(),
+                })
+            };
+            assert!(matches!(
+                squash(vec![a.clone(), c.clone()]),
+                Err(Error::Refused(_))
+            ));
+            assert!(matches!(
+                squash(vec![a.clone(), a.clone()]),
+                Err(Error::Refused(_))
+            ));
+            let result = squash(vec![c, a, b.clone()]).unwrap();
+            let combined = f.run(&["rev-parse", "HEAD~1"]);
+            assert_eq!(result.as_ref(), Some(&combined));
+            assert_eq!(f.run(&["rev-parse", "checked"]), b);
+            assert_eq!(f.run(&["rev-parse", "rebasing"]), b);
+            assert_eq!(
+                f.run(&["rev-parse", "stack"]),
+                if enabled { combined } else { b.clone() }
+            );
+            assert_eq!(f.run(&["log", "--format=%s"]), "d\ncombined\nbase");
+            assert_eq!(f.run(&["rev-parse", "HEAD^{tree}"]), tree);
+            assert_eq!(s.undo().unwrap(), "Squash 3 commits");
+            assert_eq!(f.run(&["rev-parse", "stack"]), b);
+        }
+    }
+
+    #[test]
+    fn plan_range_and_invalid_lines() {
+        let f = Fixture::new();
+        let a = f.commit("a", "a", "one\n\nCo-authored-by: B <b@example.invalid>");
+        let b = f.commit("b", "b", "two");
+        f.run(&["checkout", "-b", "side", &a]);
+        let c = f.commit("c", "c", "three");
+        let s = f.session();
+        let plan = || s.history_plan(vec![c.clone(), a.clone()]).unwrap();
+        assert!(!plan().published);
+        f.run(&["update-ref", "refs/remotes/origin/main", &b]);
+        assert!(plan().published);
+        assert_eq!(plan().oids, [a.clone(), c.clone()]);
+        assert_eq!(
+            plan().message,
+            "one\n\nCo-authored-by: B <b@example.invalid>\n\nthree"
+        );
+        for (from, to) in [(&a, &c), (&c, &a)] {
+            let range = s.commit_range(from.clone(), to.clone()).unwrap();
+            assert_eq!(range.len(), 2);
+            assert_eq!(range[0].oid, a);
+            assert_eq!(range[1].summary, "three");
+        }
+        assert!(matches!(
+            s.commit_range(b.clone(), c.clone()),
+            Err(Error::Refused(_))
+        ));
+        assert!(matches!(s.history_plan(vec![b]), Err(Error::Refused(_))));
+        f.run(&["merge", "--no-edit", "main"]);
+        assert!(matches!(
+            s.edit_history(Squash {
+                oids: vec![a, c],
+                message: "combined".into()
+            }),
+            Err(Error::Refused(_))
+        ));
+    }
+
+    #[test]
+    fn range_includes_at_most_a_thousand_commits() {
+        let f = Fixture::new();
+        let input = "commit refs/heads/main\ncommitter Ann <ann@example.invalid> 1234567890 +0000\ndata 1\na\n\n".repeat(1001);
+        f.git
+            .run_input(f.path(), ["fast-import", "--quiet"], Some(input.as_bytes()))
+            .unwrap();
+        let head = f.run(&["rev-parse", "HEAD"]);
+        let s = f.session();
+        let range = |rev| s.commit_range(f.run(&["rev-parse", rev]), head.clone());
+        assert_eq!(range("HEAD~999").unwrap().len(), 1000);
+        assert!(matches!(range("HEAD~1000"), Err(Error::Refused(_))));
+    }
+
+    #[test]
+    fn drop_middle_and_root() {
+        let f = Fixture::new();
+        let a = f.commit("a", "a", "a");
+        let b = f.commit("b", "b", "b");
+        let c = f.commit("c", "c", "c");
+        let s = f.session();
+        assert!(matches!(
+            s.edit_history(Drop {
+                oids: vec![a.clone(), b.clone(), c.clone()]
+            }),
+            Err(Error::Refused(_))
+        ));
+        let out = s
+            .edit_history(Drop {
+                oids: vec![b.clone()],
+            })
+            .unwrap();
+        assert_eq!(out.as_ref(), Some(&a));
+        assert!(!f.path().join("b").exists());
+        assert_eq!(s.undo().unwrap(), format!("Drop {}", &b[..7]));
+        assert_eq!(f.run(&["rev-parse", "HEAD"]), c);
+        let out = s
+            .edit_history(Drop {
+                oids: vec![a.clone(), c],
+            })
+            .unwrap();
+        assert_eq!(out.unwrap(), f.run(&["rev-parse", "HEAD"]));
+        assert_eq!(f.run(&["log", "--format=%s"]), "b");
+        assert_eq!(s.undo().unwrap(), "Drop 2 commits");
+        let out = s.edit_history(Drop { oids: vec![a] }).unwrap();
+        assert!(out.is_none());
+        assert_eq!(f.run(&["log", "--format=%s"]), "c\nb");
+    }
+
+    #[test]
+    fn conflicts_refuse_without_changing_state() {
+        for fixup in [false, true] {
+            let f = Fixture::new();
+            let a = f.commit("a", "one", "one");
+            let b = f.commit("a", "two", "two");
+            let head = f.commit("a", "three", "three");
+            let edit = if fixup {
+                f.write("a", "fixed");
+                f.run(&["add", "a"]);
+                Fixup { oid: a }
+            } else {
+                Drop { oids: vec![b] }
+            };
+            let status = f.run(&["status", "--porcelain"]);
+            let index = f.run(&["write-tree"]);
+            let bytes = std::fs::read(f.path().join("a")).unwrap();
+            let s = f.session();
+            let err = s.edit_history(edit).unwrap_err();
+            assert!(
+                matches!(&err,Error::Refused(text) if text.contains("in a.")),
+                "{err:?}"
+            );
+            assert_eq!(f.run(&["rev-parse", "HEAD"]), head);
+            assert_eq!(f.run(&["write-tree"]), index);
+            assert_eq!(f.run(&["status", "--porcelain"]), status);
+            assert_eq!(std::fs::read(f.path().join("a")).unwrap(), bytes);
+            assert!(s.op_state().is_none());
+            assert!(s.undo_state().undo.is_none());
+        }
+    }
+
+    #[test]
+    fn edits_never_check_out_old_ignored_files() {
+        let f = Fixture::new();
+        f.commit(".env", "tracked", "old");
+        let a = f.commit("a", "one", "one");
+        let b = f.commit("b", "two", "two");
+        f.run(&["rm", ".env"]);
+        let head = f.commit(".gitignore", ".env\n", "ignore");
+        f.write(".env", "local only");
+        let s = f.session();
+        for edit in [
+            Reword {
+                oid: a.clone(),
+                message: "new".into(),
+            },
+            Squash {
+                oids: vec![a.clone(), b.clone()],
+                message: "joined".into(),
+            },
+            Drop { oids: vec![b] },
+            Fixup { oid: a },
+        ] {
+            if matches!(edit, Fixup { .. }) {
+                f.write("a", "fixed");
+                f.run(&["add", "a"]);
+            }
+            s.edit_history(edit).unwrap();
+            assert_eq!(std::fs::read(f.path().join(".env")).unwrap(), b"local only");
+            s.undo().unwrap();
+            assert_eq!(f.run(&["rev-parse", "HEAD"]), head);
+        }
+    }
+
+    #[test]
+    fn staged_and_working_versions_survive_unrelated_edits() {
+        let f = Fixture::new();
+        let root = f.commit("a", "base", "base");
+        let drop = f.commit("b", "other", "other");
+        f.write("a", "X");
+        f.run(&["add", "a"]);
+        f.write("a", "Y");
+        let s = f.session();
+        s.edit_history(Drop { oids: vec![drop] }).unwrap();
+        assert_eq!(f.run(&["show", ":a"]), "X");
+        assert_eq!(std::fs::read(f.path().join("a")).unwrap(), b"Y");
+        s.edit_history(Reword {
+            oid: root,
+            message: "new".into(),
+        })
+        .unwrap();
+        assert_eq!(f.run(&["show", ":a"]), "X");
+        assert_eq!(std::fs::read(f.path().join("a")).unwrap(), b"Y");
+    }
+
+    #[test]
+    fn drop_rolls_back_when_ref_transaction_fails() {
+        let f = Fixture::new();
+        f.commit("a", "base", "base");
+        let head = f.commit("a", "new", "new");
+        f.write("b", "staged");
+        f.run(&["add", "b"]);
+        f.write("b", "working");
+        let index = f.run(&["write-tree"]);
+        hook(&f, "reference-transaction");
+        let s = f.session();
+        let err = s
+            .edit_history(Drop {
+                oids: vec![head.clone()],
+            })
+            .unwrap_err();
+        assert!(matches!(err,Error::Command{stderr,..} if stderr.contains("rejected")));
+        assert_eq!(f.run(&["rev-parse", "HEAD"]), head);
+        assert_eq!(f.run(&["write-tree"]), index);
+        assert_eq!(std::fs::read(f.path().join("a")).unwrap(), b"new");
+        assert_eq!(std::fs::read(f.path().join("b")).unwrap(), b"working");
+        assert!(s.undo_state().undo.is_none());
+    }
+
+    #[test]
+    fn drop_refuses_to_overwrite_ignored_file() {
+        let f = Fixture::new();
+        f.commit(".env", "tracked", "old");
+        f.run(&["rm", ".env"]);
+        let oid = f.commit(".gitignore", ".env\n", "ignore");
+        f.write(".env", "local only");
+        let out = f.session().edit_history(Drop { oids: vec![oid] });
+        assert!(matches!(out, Err(Error::Refused(_))), "{out:?}");
+        assert_eq!(std::fs::read(f.path().join(".env")).unwrap(), b"local only");
+    }
+
+    #[test]
+    fn drop_does_not_consume_an_already_staged_revert() {
+        let f = Fixture::new();
+        f.commit("a", "base", "base");
+        let head = f.commit("a", "new", "new");
+        f.write("a", "base");
+        f.run(&["add", "a"]);
+        let out = f.session().edit_history(Drop {
+            oids: vec![head.clone()],
+        });
+        assert!(matches!(out, Err(Error::Refused(_))));
+        assert_eq!(f.run(&["show", ":a"]), "base");
+        assert_eq!(f.run(&["rev-parse", "HEAD"]), head);
+    }
+
+    #[test]
+    fn drop_refuses_modified_assume_unchanged_file() {
+        let f = Fixture::new();
+        f.commit("a", "base", "base");
+        let head = f.commit("a", "new", "new");
+        f.run(&["update-index", "--assume-unchanged", "a"]);
+        f.write("a", "local only");
+        let result = f.session().edit_history(Drop {
+            oids: vec![head.clone()],
+        });
+        assert_eq!(std::fs::read(f.path().join("a")).unwrap(), b"local only");
+        assert!(matches!(result, Err(Error::Refused(_))), "{result:?}");
+        assert_eq!(f.run(&["rev-parse", "HEAD"]), head);
+    }
+
+    #[test]
+    fn drop_refuses_dirty_files() {
+        let f = Fixture::new();
+        f.commit("a", "old", "old");
+        let head = f.commit("a", "new", "new");
+        f.write("a", "working");
+        let s = f.session();
+        let err = s
+            .edit_history(Drop {
+                oids: vec![head.clone()],
+            })
+            .unwrap_err();
+        assert!(
+            matches!(&err,Error::Refused(text) if text.contains("uncommitted")),
+            "{err:?}"
+        );
+        assert_eq!(f.run(&["rev-parse", "HEAD"]), head);
+        assert_eq!(f.run(&["show", ":a"]), "new");
+        assert_eq!(std::fs::read(f.path().join("a")).unwrap(), b"working");
+        assert!(s.undo_state().undo.is_none());
+    }
+
+    #[test]
+    fn edits_copy_notes_only_for_rewritten_commits() {
+        let f = Fixture::new();
+        let oid = f.commit("a", "one", "one");
+        f.run(&["config", "notes.rewriteRef", "refs/notes/commits"]);
+        f.run(&["notes", "add", "-m", "annotation"]);
+        f.session()
+            .edit_history(Reword {
+                oid,
+                message: "new".into(),
+            })
+            .unwrap();
+        assert_eq!(f.run(&["notes", "show"]), "annotation");
+
+        let dropped = f.commit("a", "two", "change");
+        f.run(&["notes", "add", "-m", "dropped"]);
+        f.commit("a", "one", "restore");
+        f.run(&["notes", "add", "-m", "becomes empty"]);
+        f.commit("b", "later", "later");
+        f.run(&["notes", "add", "-m", "later note"]);
+        f.session()
+            .edit_history(Drop {
+                oids: vec![dropped],
+            })
+            .unwrap();
+        assert_eq!(f.run(&["notes", "show", "HEAD^"]), "annotation");
+        assert_eq!(f.run(&["notes", "show"]), "later note");
+    }
+
+    #[test]
+    fn empty_commit_hook_and_detached_head() {
+        let f = Fixture::new();
+        let root = f.commit("a", "a", "a");
+        f.run(&["commit", "--allow-empty", "-m", "empty"]);
+        f.run(&["checkout", "--detach"]);
+        let oid = f.run(&["rev-parse", "HEAD"]);
+        hook(&f, "commit-msg");
+        f.write(
+            ".git/hooks/commit-msg",
+            "#!/bin/sh\necho Change-Id: added >> \"$1\"\n",
+        );
+        let s = f.session();
+        let new = s
+            .edit_history(Reword {
+                oid: oid.clone(),
+                message: "\nnew  \n# keep  \n\n".into(),
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(f.run(&["rev-parse", "HEAD"]), new);
+        assert_eq!(f.run(&["rev-parse", "HEAD^"]), root);
+        assert_eq!(f.run(&["rev-parse", "main"]), oid);
+        assert_eq!(
+            f.run(&["show", "-s", "--format=%B"]),
+            "new\n# keep\nChange-Id: added"
+        );
+        s.undo().unwrap();
+        assert_eq!(f.run(&["rev-parse", "HEAD"]), oid);
+    }
+
+    #[test]
+    fn pre_commit_rejection_keeps_staging() {
+        let f = Fixture::new();
+        let oid = f.commit("a", "a", "a");
+        f.write("a", "staged");
+        f.run(&["add", "a"]);
+        hook(&f, "pre-commit");
+        let s = f.session();
+        let err = s.edit_history(Fixup { oid: oid.clone() }).unwrap_err();
+        assert!(matches!(err,Error::Command{stderr,..} if stderr.contains("rejected")));
+        assert_eq!(f.run(&["show", ":a"]), "staged");
+        assert_eq!(f.run(&["rev-parse", "HEAD"]), oid);
+        assert!(s.undo_state().undo.is_none());
+    }
+
+    #[test]
+    fn drop_skips_newly_empty_commit() {
+        let f = Fixture::new();
+        let root = f.commit("a", "base", "base");
+        let oid = f.commit("a", "change", "change");
+        f.commit("a", "base", "restore");
+        let out = f.session().edit_history(Drop { oids: vec![oid] }).unwrap();
+        assert_eq!(out.as_ref(), Some(&root));
+        assert_eq!(f.run(&["rev-parse", "HEAD"]), root);
+    }
+
+    #[test]
+    fn replay_preserves_encoded_messages() {
+        for fix in [false, true] {
+            let f = Fixture::new();
+            let a = f.commit("a", "base", "base\n\n# first");
+            let b = f.commit("b", "b", "b");
+            f.commit("c", "c", "later\n\n# later");
+            let raw = b"caf\xe9\n\n# last\n";
+            f.git
+                .run_input(
+                    f.path(),
+                    [
+                        "-c",
+                        "i18n.commitEncoding=ISO-8859-1",
+                        "commit",
+                        "--allow-empty",
+                        "--cleanup=verbatim",
+                        "-F",
+                        "-",
+                    ],
+                    Some(raw),
+                )
+                .unwrap();
+            let edit = if fix {
+                f.write("a", "fixed");
+                f.run(&["add", "a"]);
+                Fixup { oid: a }
+            } else {
+                Drop { oids: vec![b] }
+            };
+            f.session().edit_history(edit).unwrap();
+            let bytes = f
+                .git
+                .run(f.path(), ["cat-file", "commit", "HEAD"])
+                .unwrap()
+                .stdout;
+            assert!(bytes.ends_with(b"encoding ISO-8859-1\n\ncaf\xe9\n\n# last\n"));
+            assert_eq!(
+                f.run(&["show", "-s", "--format=%B", "HEAD^"]),
+                "later\n\n# later"
+            );
+            assert_eq!(
+                f.run(&[
+                    "show",
+                    "-s",
+                    "--format=%B",
+                    if fix { "HEAD~3" } else { "HEAD~2" }
+                ]),
+                "base\n\n# first"
+            );
+        }
+    }
+
+    #[test]
+    fn staged_fixup_and_soft_undo() {
+        let f = Fixture::new();
+        let oid = f.commit("a", "one", "one");
+        let head = f.commit("b", "two", "two");
+        let s = f.session();
+        let fix = || s.edit_history(Fixup { oid: oid.clone() });
+        assert!(matches!(fix(), Err(Error::Refused(_))));
+        f.write("a", "fixed");
+        f.run(&["add", "a"]);
+        f.write("b", "working");
+        let status = f.run(&["status", "--porcelain"]);
+        let out = fix().unwrap();
+        assert_eq!(out.unwrap(), f.run(&["rev-parse", "HEAD~1"]));
+        assert_eq!(f.run(&["show", "HEAD~1:a"]), "fixed");
+        assert_eq!(f.run(&["log", "--format=%s"]), "two\none");
+        assert_eq!(std::fs::read(f.path().join("b")).unwrap(), b"working");
+        assert_eq!(s.undo().unwrap(), format!("Fix up {}", &oid[..7]));
+        assert_eq!(f.run(&["rev-parse", "HEAD"]), head);
+        assert_eq!(f.run(&["status", "--porcelain"]), status);
+        assert_eq!(f.run(&["show", ":a"]), "fixed");
+    }
+
+    #[test]
+    fn autosquash_reorders_fixup() {
+        let f = Fixture::new();
+        f.run(&["config", "sequence.editor", "true"]);
+        let base = f.commit("base", "base", "base");
+        f.commit("a", "a", "one");
+        f.commit("b", "b", "two");
+        f.commit("a", "fixed", "fixup! one");
+        let out = f.session().rebase(&base, true, false, true).unwrap();
+        assert!(!out.stopped);
+        assert_eq!(f.run(&["log", "--format=%s"]), "two\none\nbase");
+        assert_eq!(f.run(&["show", "HEAD~1:a"]), "fixed");
+    }
 }

@@ -7,6 +7,7 @@ use crate::cli::{Cancel, Git, Progress};
 use crate::commit::{self, BlobContent, CommitDetails, CommitStats, FileDiff};
 use crate::compare::{self, Comparison};
 use crate::conflict::{self, ConflictFile, Resolution};
+use crate::edit::{self, CommitLine, HistoryEdit, HistoryPlan};
 use crate::error::{Error, Result};
 use crate::history::{CommitGraph, GraphOptions, GraphRow, GraphSummary};
 use crate::identity::{self, Identity};
@@ -504,8 +505,35 @@ impl Session {
         })
     }
 
+    pub fn history_plan(&self, oids: Vec<String>) -> Result<HistoryPlan> {
+        self.undo_log(|ctx| edit::plan(ctx, &oids))
+    }
+
+    pub fn commit_range(&self, from: String, to: String) -> Result<Vec<CommitLine>> {
+        edit::range(&self.repo(), &from, &to)
+    }
+
+    pub fn edit_history(&self, edit: HistoryEdit) -> Result<Option<String>> {
+        self.write(|| {
+            let scope = match edit {
+                HistoryEdit::Drop { .. } => Scope::REFS,
+                _ => Scope::moving(Move::Soft),
+            };
+            let before = self.undo_log(|ctx| ctx.capture(scope))?;
+            let (result, label) = self.undo_log(|ctx| edit::apply(ctx, edit))?;
+            self.record(label, scope, before);
+            Ok(result)
+        })
+    }
+
     /// Rebases HEAD onto `onto`; see [`sequence::rebase`].
-    pub fn rebase(&self, onto: &str, interactive: bool, rebase_merges: bool) -> Result<OpOutcome> {
+    pub fn rebase(
+        &self,
+        onto: &str,
+        interactive: bool,
+        rebase_merges: bool,
+        autosquash: bool,
+    ) -> Result<OpOutcome> {
         self.tracked_op(format!("Rebase onto {}", undo::short(onto)), || {
             sequence::rebase(
                 &self.git,
@@ -514,6 +542,7 @@ impl Session {
                 onto,
                 interactive,
                 rebase_merges,
+                autosquash,
             )
         })
     }

@@ -11,9 +11,6 @@ Everything planned for it is built.
 
 ## After that
 
-- [ ] **Quick history edits** (M): select commits in the graph to squash them,
-      or right-click one to reword, drop or fix it up. Includes autosquash, and
-      drag and single-key actions in the interactive rebase list.
 - [ ] **Find any file** (M–L): search the whole repository, browse it at a
       commit, and restore one file from an older version.
 - [ ] **Diff options** (M): ignore whitespace, show more context, wrap lines,

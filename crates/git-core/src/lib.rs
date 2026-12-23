@@ -9,6 +9,7 @@ mod coauthor;
 mod commit;
 mod compare;
 mod conflict;
+mod edit;
 mod error;
 mod history;
 mod identity;
@@ -37,6 +38,7 @@ pub use commit::{
 };
 pub use compare::Comparison;
 pub use conflict::{ConflictFile, MergeChunk, Resolution};
+pub use edit::{CommitLine, HistoryEdit, HistoryPlan};
 pub use error::{Error, Result};
 pub use history::{GraphEdge, GraphOptions, GraphRow, GraphSummary, RefKind, RefLabel};
 pub use identity::{Identity, Signing, SigningFormat};

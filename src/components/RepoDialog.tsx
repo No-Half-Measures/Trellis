@@ -10,10 +10,20 @@ import {
   splitRemoteRef,
   type ActionContext,
 } from "../lib/repoActions";
-import type { BranchRef, HostedRepo, MergeMode, Remote, ResetMode, StatusFile } from "../lib/types";
+import type {
+  BranchRef,
+  HistoryPlan,
+  HostedRepo,
+  MergeMode,
+  Remote,
+  ResetMode,
+  StatusFile,
+} from "../lib/types";
+import { editHistory, pushedWarning } from "../lib/historyEdits";
 import { Modal } from "./Modal";
 
 export type DialogSpec =
+  | { kind: "editMessage"; plan: HistoryPlan }
   | { kind: "stash"; files: StatusFile[] | null; onlyUntracked: boolean }
   | { kind: "createBranch"; start: string; label: string }
   | { kind: "renameBranch"; name: string }
@@ -90,13 +100,17 @@ export function RepoDialog({ ctx, spec, onClose }: Props) {
     ),
   ].join("-");
   const repoFolder = folderName(url.trim()).replace(/[.]git$/, "");
-  const [message, setMessage] = useState(spec.kind === "createPull" ? spec.body : "");
+  const [message, setMessage] = useState(
+    spec.kind === "createPull" ? spec.body : spec.kind === "editMessage" ? spec.plan.message : "",
+  );
   const [target, setTarget] = useState(spec.kind === "createPull" ? spec.target : "");
   const [draft, setDraft] = useState(false);
   const [checkout, setCheckout] = useState(true);
   const [reset, setReset] = useState<ResetMode>("mixed");
   const [merge, setMerge] = useState<MergeMode>("default");
   const [interactive, setInteractive] = useState(spec.kind === "rebase" && spec.interactive);
+  const [autosquash, setAutosquash] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [rebaseMerges, setRebaseMerges] = useState(false);
 
   /** Runs the action; the dialog stays open if it fails so input is not lost. */
@@ -157,12 +171,25 @@ export function RepoDialog({ ctx, spec, onClose }: Props) {
         ok = outcome;
         break;
       }
+      case "editMessage": {
+        if (!valid) return;
+        const { oids } = spec.plan;
+        setSaving(true);
+        const saved =
+          oids.length === 1
+            ? await editHistory(ctx, "Reword", { kind: "reword", oid: oids[0], message })
+            : await editHistory(ctx, "Squash", { kind: "squash", oids, message });
+        setSaving(false);
+        if (saved) onClose();
+        return;
+      }
       case "rebase": {
         // Close first: an interactive rebase opens the todo editor while it runs.
         onClose();
         const outcome = await run(
           "Rebasing",
-          () => commands.rebase(id, spec.onto, interactive, rebaseMerges),
+          () =>
+            commands.rebase(id, spec.onto, interactive, rebaseMerges, interactive && autosquash),
           { refs: true },
         );
         if (outcome) onOutcome("Rebase", outcome);
@@ -396,6 +423,34 @@ export function RepoDialog({ ctx, spec, onClose }: Props) {
         </>
       );
       break;
+    case "editMessage": {
+      const { plan } = spec;
+      const single = plan.oids.length === 1;
+      title = single ? "Edit message" : `Squash ${plan.oids.length} commits`;
+      action = single ? "Save message" : "Squash";
+      valid = !saving && message.trim() !== "" && (!single || message !== plan.message);
+      body = (
+        <>
+          {plan.published && <p className="warn">{pushedWarning}</p>}
+          <textarea
+            autoFocus
+            aria-label="Commit message"
+            rows={12}
+            spellCheck={false}
+            value={message}
+            readOnly={saving}
+            onChange={(e) => setMessage(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && e.ctrlKey) {
+                e.preventDefault();
+                e.currentTarget.form?.requestSubmit();
+              }
+            }}
+          />
+        </>
+      );
+      break;
+    }
     case "rebase":
       title = `Rebase ${spec.head} onto ${spec.label}`;
       action = interactive ? "Edit commits…" : "Rebase";
@@ -413,6 +468,16 @@ export function RepoDialog({ ctx, spec, onClose }: Props) {
             />
             Interactive: reorder, edit, squash or drop commits first
           </label>
+          {interactive && (
+            <label className="toggle">
+              <input
+                type="checkbox"
+                checked={autosquash}
+                onChange={(e) => setAutosquash(e.currentTarget.checked)}
+              />
+              Move fixup! and squash! commits next to the commits they fix
+            </label>
+          )}
           <label className="toggle">
             <input
               type="checkbox"
@@ -643,12 +708,19 @@ export function RepoDialog({ ctx, spec, onClose }: Props) {
   }
 
   return (
-    <Modal label={title} onClose={onClose}>
+    <Modal
+      label={title}
+      className={spec.kind === "editMessage" ? "message-editor" : undefined}
+      sticky={spec.kind === "editMessage"}
+      onClose={() => {
+        if (spec.kind !== "editMessage") onClose();
+      }}
+    >
       <form onSubmit={submit}>
         <h3>{title}</h3>
         {body}
         <div className="modal-actions">
-          <button type="button" onClick={onClose}>
+          <button type="button" disabled={saving} onClick={onClose}>
             Cancel
           </button>
           <button type="submit" className={danger ? "danger-button" : "primary"} disabled={!valid}>

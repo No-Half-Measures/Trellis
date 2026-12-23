@@ -5,6 +5,10 @@ release and of the update notice in the app.
 
 ## Unreleased
 
+You can now edit a commit's message, squash or drop commits, and add staged
+changes to an older commit from the graph. In an interactive rebase you can
+drag commits or use the keyboard.
+
 You can now compare any two commits or branches, or compare one with your
 uncommitted changes.
 

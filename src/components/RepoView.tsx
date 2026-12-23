@@ -2,6 +2,7 @@ import { Channel } from "@tauri-apps/api/core";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import {
   KeyboardEvent as ReactKeyboardEvent,
+  useCallback,
   useEffect,
   useId,
   useImperativeHandle,
@@ -12,6 +13,7 @@ import {
 import { commands, type IpcError_Serialize } from "../bindings";
 import { errorMessage, loadPref, savePref, shortOid } from "../lib/format";
 import type { DragItem, DropTarget } from "../lib/dnd";
+import { rangeMenu } from "../lib/historyEdits";
 import { nextOpId } from "../lib/network";
 import {
   checkout,
@@ -38,6 +40,7 @@ import {
 } from "../lib/repoActions";
 import { useShortcuts, type CommandMap, type PaletteItem } from "../lib/shortcuts";
 import type {
+  CommitLine,
   DiffSide,
   GraphOptions,
   GraphRow,
@@ -70,6 +73,7 @@ import { useCommitStatuses } from "../lib/useCommitStatuses";
 import { useRefresh } from "../lib/useRefresh";
 import { useComparison, type Compare } from "../lib/useComparison";
 import { ComparePanel } from "./ComparePanel";
+import { RangePanel } from "./RangePanel";
 import { CommitPanel } from "./CommitPanel";
 import { ContextMenu, type MenuState } from "./ContextMenu";
 import { FileView, OpenFile } from "./FileView";
@@ -148,7 +152,14 @@ export function RepoView(props: Props) {
   const { ref, repo, active, onOpen, accountsTick, autoFetchMinutes, onAccounts } = props;
   const id = repo.sessionId;
   const [options, setOptions] = useState(DEFAULT_OPTIONS);
-  const [selected, setSelected] = useState<{ row: number; oid: string } | null>(null);
+  const [selected, setSelected] = useState<{ row: number | null; oid: string } | null>(null);
+  const [range, setRange] = useState<CommitLine[]>([]);
+  const rangeOids = new Set(range.map((c) => c.oid));
+  const [rangeRequest, setRangeRequest] = useState<{ from: string; to: string } | null>(null);
+  const clearRange = useCallback(() => {
+    setRangeRequest(null);
+    setRange([]);
+  }, []);
   const [scrollTo, setScrollTo] = useState<{ row: number; n: number } | null>(null);
   const [file, setFile] = useState<OpenFile | null>(null);
   const [query, setQuery] = useState("");
@@ -198,6 +209,7 @@ export function RepoView(props: Props) {
   )
     setFile(null);
   const changeCompare = (next: Compare | null) => {
+    clearRange();
     setCompare(next);
     setFile(null);
     setWorkFile(null);
@@ -258,11 +270,11 @@ export function RepoView(props: Props) {
     ].filter(Boolean),
   );
   const selectedCommit = useAsync<GraphRow | undefined>(
-    selected && graph.data
+    selected && selected.row !== null && graph.data
       ? `${id}:${graph.data.generation}:${selected.row}:${selected.oid}`
       : null,
     async () =>
-      (await commands.graphRows(id, selected!.row, 1)).find((r) => r.oid === selected!.oid),
+      (await commands.graphRows(id, selected!.row!, 1)).find((r) => r.oid === selected!.oid),
   );
   const draft = useRef<CommitDraft>(null);
   const shortcuts = useShortcuts();
@@ -366,7 +378,15 @@ export function RepoView(props: Props) {
     }
   };
 
+  const onEdited = (oid: string | null) => {
+    changeCompare(null);
+    setWip(false);
+    setSelected(oid ? { row: null, oid } : null);
+  };
+
   const actions: ActionContext = {
+    onEdited,
+    hasStaged: !!status.data?.staged.length,
     compare: (from, to) => changeCompare({ from, to, sinceSplit: false }),
     sessionId: id,
     refs: refs.data,
@@ -452,15 +472,36 @@ export function RepoView(props: Props) {
     if (outcome && !outcome.stopped) setWorkFile(null);
   };
 
+  useEffect(() => {
+    if (!rangeRequest) return;
+    let live = true;
+    commands.commitRange(id, rangeRequest.from, rangeRequest.to).then(
+      (commits) => {
+        if (!live) return;
+        setCompare(null);
+        setFile(null);
+        setWorkFile(null);
+        setRange(commits);
+      },
+      (err) => {
+        if (live) push({ kind: "info", text: errorMessage(err) });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [id, rangeRequest, push]);
+
   const selectWip = () => {
+    clearRange();
     setCompare(null);
     setWip(true);
     setSelected(null);
     setFile(null);
   };
 
-  const jumpToRow = (row: number, oid: string, automatic = false) => {
-    if (!automatic && compare) changeCompare(null);
+  const jumpToRow = (row: number, oid: string) => {
+    changeCompare(null);
     setWip(false);
     setWorkFile(null);
     setSelected({ row, oid });
@@ -473,6 +514,7 @@ export function RepoView(props: Props) {
     missing = "That commit is not in the graph. It may be hidden by a filter.",
   ) => {
     setFile(null);
+    clearRange();
     const row = await commands.rowOf(id, oid).catch(() => null);
     if (row === null) {
       setMessage(missing);
@@ -482,27 +524,43 @@ export function RepoView(props: Props) {
     }
   };
 
-  // After the graph reloads, keep the selection on the same commit, or start on HEAD.
+  const newest = range[range.length - 1]?.oid;
+  useEffect(() => {
+    if (!graph.data || !newest) return;
+    let live = true;
+    commands.rowOf(id, newest).then((row) => {
+      if (live && row === null) setRange([]);
+    });
+    return () => {
+      live = false;
+    };
+  }, [graph.data, id, newest]);
+
   const selectedOid = selected?.oid;
+  const previousGraph = useRef(graph.data);
   useEffect(() => {
     const data = graph.data;
+    const reloaded = previousGraph.current !== data;
+    previousGraph.current = data;
     if (!data || wip) return;
     let live = true;
     if (selectedOid) {
       commands.rowOf(id, selectedOid).then((row) => {
-        if (live) setSelected(row === null ? null : { row, oid: selectedOid });
+        // A newly written commit may not be in the graph until the next refresh.
+        if (!live || (row === null && !reloaded)) return;
+        setSelected(row === null ? null : { row, oid: selectedOid });
       });
     } else if (data.headRow !== null) {
       commands.graphRows(id, data.headRow, 1).then(([row]) => {
-        if (live && row) jumpToRow(row.row, row.oid, true);
+        if (!live || !row) return;
+        setSelected({ row: row.row, oid: row.oid });
+        setScrollTo((s) => ({ row: row.row, n: (s?.n ?? 0) + 1 }));
       });
     }
     return () => {
       live = false;
     };
-    // Only re-run when a new graph arrives, not when the selection moves.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [graph.data]);
+  }, [graph.data, id, selectedOid, wip]);
 
   const runSearch = async (q: string) => {
     if (!q.trim()) {
@@ -531,7 +589,7 @@ export function RepoView(props: Props) {
   };
 
   useEffect(() => {
-    if (!active || !(file || workFile || compare)) return;
+    if (!active) return;
     const onKey = (e: KeyboardEvent) => {
       if (
         e.key !== "Escape" ||
@@ -541,13 +599,14 @@ export function RepoView(props: Props) {
         document.querySelector(".modal-backdrop, .context-menu, :popover-open")
       )
         return;
+      clearRange();
       if (!file && !workFile) setCompare(null);
       setFile(null);
       setWorkFile(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, file, workFile, compare]);
+  }, [active, file, workFile, clearRange]);
 
   const onSearchKey = (e: ReactKeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter") {
@@ -760,7 +819,11 @@ export function RepoView(props: Props) {
     root: repo.path,
     onMenu: setMenu,
   };
-  const selectedMenu = selectedCommit.data ? commitMenu(actions, selectedCommit.data) : [];
+  const selectedMenu = range.length
+    ? rangeMenu(actions, range)
+    : selectedCommit.data
+      ? commitMenu(actions, selectedCommit.data)
+      : [];
 
   const fileItems = (): PaletteItem[] => {
     if (!status.data) return [];
@@ -1215,18 +1278,31 @@ export function RepoView(props: Props) {
               summary={graph.data}
               selectedRow={selected?.row ?? null}
               ends={ends}
-              onSelect={(row, modified) => {
+              range={rangeOids}
+              onSelect={(row, mode) => {
+                if (
+                  mode === "range" &&
+                  selected &&
+                  !wip &&
+                  !row.isStash &&
+                  !refs.data?.stashes.some((s) => s.oid === selected.oid) &&
+                  row.oid !== selected.oid
+                )
+                  return setRangeRequest({ from: selected.oid, to: row.oid });
+                const modified = mode === "compare";
                 if (modified && keepFrom)
                   return actions.compare(keepFrom, { rev: row.oid, label: shortOid(row.oid) });
                 if (modified && wip)
                   return actions.compare({ rev: row.oid, label: shortOid(row.oid) }, null);
                 if (modified && selected && row.oid !== selected.oid) {
-                  const [from, to] = row.row > selected.row ? [row, selected] : [selected, row];
+                  const [from, to] =
+                    row.row > (selected.row ?? 0) ? [row, selected] : [selected, row];
                   return actions.compare(
                     { rev: from.oid, label: shortOid(from.oid) },
                     { rev: to.oid, label: shortOid(to.oid) },
                   );
                 }
+                clearRange();
                 setCompare(null);
                 setWip(false);
                 setWorkFile(null);
@@ -1245,7 +1321,13 @@ export function RepoView(props: Props) {
                   );
                 selectWip();
               }}
-              onRowMenu={(row, x, y) => setMenu({ x, y, items: commitMenu(actions, row) })}
+              onRowMenu={(row, x, y) =>
+                setMenu({
+                  x,
+                  y,
+                  items: rangeOids.has(row.oid) ? selectedMenu : commitMenu(actions, row),
+                })
+              }
               onDrop={onDrop}
               statuses={statuses}
               onOpenStatus={(url) => void openWebPage(actions, url)}
@@ -1296,13 +1378,7 @@ export function RepoView(props: Props) {
                 setFile(null);
                 setWorkFile(next);
               }}
-              onCommitted={(oid) => {
-                setCompare(null);
-                setWip(false);
-                setFile(null);
-                setWorkFile(null);
-                setSelected({ row: 0, oid });
-              }}
+              onCommitted={onEdited}
             />
           </div>
         )}
@@ -1328,7 +1404,15 @@ export function RepoView(props: Props) {
               });
             }}
           />
-        ) : wip ? null : selected ? (
+        ) : wip ? null : range.length ? (
+          <RangePanel
+            ctx={actions}
+            commits={range}
+            busy={busy !== null}
+            onClear={clearRange}
+            onSelect={(oid) => void jumpToOid(oid)}
+          />
+        ) : selected ? (
           <CommitPanel
             {...listProps}
             key={selected.oid}

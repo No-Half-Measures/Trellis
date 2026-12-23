@@ -69,7 +69,10 @@ export const commands = {
 	deleteTag: (sessionId: number, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_tag", { sessionId, name }, options),
 	opState: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<OpState_Serialize | null>("op_state", { sessionId }, options),
 	merge: (sessionId: number, rev: string, mode: MergeMode, options?: InvokeOptions) => __TAURI_INVOKE<OpOutcome>("merge", { sessionId, rev, mode }, options),
-	rebase: (sessionId: number, onto: string, interactive: boolean, rebaseMerges: boolean, options?: InvokeOptions) => __TAURI_INVOKE<OpOutcome>("rebase", { sessionId, onto, interactive, rebaseMerges }, options),
+	rebase: (sessionId: number, onto: string, interactive: boolean, rebaseMerges: boolean, autosquash: boolean, options?: InvokeOptions) => __TAURI_INVOKE<OpOutcome>("rebase", { sessionId, onto, interactive, rebaseMerges, autosquash }, options),
+	historyPlan: (sessionId: number, oids: string[], options?: InvokeOptions) => __TAURI_INVOKE<HistoryPlan>("history_plan", { sessionId, oids }, options),
+	commitRange: (sessionId: number, from: string, to: string, options?: InvokeOptions) => __TAURI_INVOKE<CommitLine[]>("commit_range", { sessionId, from, to }, options),
+	editHistory: (sessionId: number, edit: HistoryEdit, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("edit_history", { sessionId, edit }, options),
 	pick: (sessionId: number, oid: string, revert: boolean, options?: InvokeOptions) => __TAURI_INVOKE<OpOutcome>("pick", { sessionId, oid, revert }, options),
 	reset: (sessionId: number, oid: string, mode: ResetMode, options?: InvokeOptions) => __TAURI_INVOKE<null>("reset", { sessionId, oid, mode }, options),
 	opControl: (sessionId: number, action: OpControl, options?: InvokeOptions) => __TAURI_INVOKE<OpOutcome>("op_control", { sessionId, action }, options),
@@ -289,6 +292,11 @@ export type CommitDetails_Serialize = {
 	body: string,
 	/**  Changes against the first parent (or the empty tree for a root commit). */
 	files: FileChange_Serialize[],
+};
+
+export type CommitLine = {
+	oid: string,
+	summary: string,
 };
 
 export type CommitOptions = CommitOptions_Serialize | CommitOptions_Deserialize;
@@ -612,6 +620,14 @@ export type HeadInfo_Serialize = {
 /**  The processes behind request `id` went away (e.g. the operation was cancelled). */
 export type HelperClosed = {
 	id: number,
+};
+
+export type HistoryEdit = { kind: "reword"; oid: string; message: string } | { kind: "squash"; oids: string[]; message: string } | { kind: "drop"; oids: string[] } | { kind: "fixup"; oid: string };
+
+export type HistoryPlan = {
+	oids: string[],
+	message: string,
+	published: boolean,
 };
 
 /**  Where a repository is hosted. */

@@ -970,6 +970,28 @@ pre.error {
   overflow-wrap: anywhere;
 }
 
+.range-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+button.range-commit {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.range-commit code {
+  font-family: var(--mono);
+  color: var(--muted);
+}
+
 .compare-heading {
   display: flex;
   align-items: center;

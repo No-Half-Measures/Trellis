@@ -6,8 +6,11 @@ export type {
   AiTool,
   Blame,
   BlobContent,
+  CommitLine,
   FileDiff,
   GraphRow,
+  HistoryEdit,
+  HistoryPlan,
   RecentRepo,
   RefLabel,
 } from "../bindings";

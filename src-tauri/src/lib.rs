@@ -13,13 +13,13 @@ use std::sync::{Arc, Mutex};
 use accounts::Account;
 use error::IpcError;
 use git_core::{
-    Blame, BlobContent, Cancel, CheckoutTarget, CommitDetails, CommitOptions, CommitResult,
-    CommitStats, Comparison, ConflictFile, DiffSide, FileDiff, FileHistoryEntry, Git, GraphOptions,
-    GraphRow, GraphSummary, HunkSelection, LfsInfo, LfsLock, LineAction, MergeMode, OpControl,
-    OpOutcome, OpState, Progress, PullMode, PullRequestRef, PushOptions, RefList, Remote,
-    RepoSummary, RepoWatcher, ResetMode, Resolution, Session, StashAction, StashOptions,
-    StatusFile, Submodule, UndoState, WorkingDiff, WorkingStatus, WorkingTexts, Worktree,
-    WorktreeTarget,
+    Blame, BlobContent, Cancel, CheckoutTarget, CommitDetails, CommitLine, CommitOptions,
+    CommitResult, CommitStats, Comparison, ConflictFile, DiffSide, FileDiff, FileHistoryEntry, Git,
+    GraphOptions, GraphRow, GraphSummary, HistoryEdit, HistoryPlan, HunkSelection, LfsInfo,
+    LfsLock, LineAction, MergeMode, OpControl, OpOutcome, OpState, Progress, PullMode,
+    PullRequestRef, PushOptions, RefList, Remote, RepoSummary, RepoWatcher, ResetMode, Resolution,
+    Session, StashAction, StashOptions, StatusFile, Submodule, UndoState, WorkingDiff,
+    WorkingStatus, WorkingTexts, Worktree, WorktreeTarget,
 };
 use helper::{AskpassPrompt, EditRequest, HelperClosed, HelperEvent, HelperServer};
 use hosting::{
@@ -733,9 +733,17 @@ session_command!(op_state() -> Option<OpState>, |s| Ok::<_, git_core::Error>(s.o
 session_command!(merge(rev: String, mode: MergeMode) -> OpOutcome, |s| s
     .merge(&rev, mode));
 session_command!(
-    rebase(onto: String, interactive: bool, rebase_merges: bool) -> OpOutcome,
-    |s| s.rebase(&onto, interactive, rebase_merges)
+    rebase(onto: String, interactive: bool, rebase_merges: bool, autosquash: bool) -> OpOutcome,
+    |s| s.rebase(&onto, interactive, rebase_merges, autosquash)
 );
+session_command!(history_plan(oids: Vec<String>) -> HistoryPlan, |s| s
+    .history_plan(oids));
+session_command!(
+    commit_range(from: String, to: String) -> Vec<CommitLine>,
+    |s| s.commit_range(from, to)
+);
+session_command!(edit_history(edit: HistoryEdit) -> Option<String>, |s| s
+    .edit_history(edit));
 session_command!(pick(oid: String, revert: bool) -> OpOutcome, |s| s
     .pick(&oid, revert));
 session_command!(reset(oid: String, mode: ResetMode) -> (), |s| s
@@ -1104,6 +1112,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
             op_state,
             merge,
             rebase,
+            history_plan,
+            commit_range,
+            edit_history,
             pick,
             reset,
             op_control,

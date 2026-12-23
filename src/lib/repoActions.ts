@@ -4,6 +4,7 @@ import type { MenuItem } from "../components/ContextMenu";
 import type { DialogSpec } from "../components/RepoDialog";
 import type { DragItem, DropTarget } from "./dnd";
 import { errorMessage, loadPref, shortOid } from "./format";
+import { editItems } from "./historyEdits";
 import { isPushRejected } from "./network";
 import type { PaletteItem } from "./shortcuts";
 import type {
@@ -29,6 +30,8 @@ export type RefSection = "local" | "remote" | "tag";
 
 /** What menu actions need from the repository view. */
 export interface ActionContext {
+  hasStaged: boolean;
+  onEdited: (oid: string | null) => void;
   compare: (from: CompareSide, to: CompareSide | null) => void;
   sessionId: number;
   refs: RefList | undefined;
@@ -607,6 +610,8 @@ export function commitMenu(ctx: ActionContext, row: GraphRow): MenuItem[] {
       disabled: isHead,
       onSelect: () => ctx.openDialog({ kind: "reset", oid: row.oid, label, branch: head }),
     },
+    "separator",
+    ...editItems(ctx, row),
     "separator",
     {
       command: "commit.compareWorktree",

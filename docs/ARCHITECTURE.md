@@ -222,6 +222,13 @@ search 110 ms. linux.git has not been measured yet.
    in the terminal is detected the same way, so GitKraken's "must finish
    where you started" limit does not apply.
 
+Quick history edits (reword, squash, drop, add staged changes) do not run a
+rebase (`crates/git-core/src/edit.rs`). A rebase checks out old versions, which
+can overwrite ignored files and disturb staged changes. Instead, Rust writes
+the new commits with `git commit-tree`, using `git merge-tree` where a tree has
+to change, and then moves the branch. Only a drop changes files, and only those
+that differ. An edit that would conflict is refused before anything changes.
+
 ## Undo / redo (operation log)
 
 Every undoable action runs through `Session::tracked`, which captures the

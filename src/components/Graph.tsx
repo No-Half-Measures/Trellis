@@ -52,7 +52,8 @@ interface Props {
   summary: GraphSummary;
   selectedRow: number | null;
   ends?: (string | null)[];
-  onSelect: (row: GraphRow, compare?: boolean) => void;
+  range: ReadonlySet<string>;
+  onSelect: (row: GraphRow, mode?: "compare" | "range") => void;
   /** Rows matching the current search; others are dimmed. */
   highlight: Set<number> | null;
   /** Scroll request; `n` changes to repeat a request for the same row. */
@@ -334,6 +335,7 @@ export function Graph(props: Props) {
         ref={scrollRef}
         tabIndex={0}
         role="listbox"
+        aria-multiselectable="true"
         aria-label="Commits"
         aria-activedescendant={
           wip && wipSelected
@@ -414,6 +416,7 @@ export function Graph(props: Props) {
             }
             const index = item.index - off;
             const row = rowAt(index);
+            const inRange = row && props.range.has(row.oid);
             const compared = row && index !== selectedRow && ends?.includes(row.oid);
             const dim = highlight !== null && !highlight.has(index);
             const local = row?.refs.filter((r) => r.kind === "local") ?? [];
@@ -423,7 +426,7 @@ export function Graph(props: Props) {
                 key={item.index}
                 id={`${listId}-${index}`}
                 role="option"
-                aria-selected={index === selectedRow}
+                aria-selected={index === selectedRow || !!inRange}
                 aria-description={compared ? "Compared" : undefined}
                 aria-setsize={total + off}
                 aria-posinset={item.index + 1}
@@ -437,16 +440,25 @@ export function Graph(props: Props) {
                       onDrop(drag, { kind: "branch", name: target.name }, x, y),
                     )
                   : {})}
-                className={`graph-row${row && markSelected(row) ? " selected" : compared ? " compared" : ""}${dim ? " dim" : ""}`}
+                className={`graph-row${row && markSelected(row) ? " selected" : compared || inRange ? " compared" : ""}${dim ? " dim" : ""}`}
                 style={{
                   transform: `translateY(${item.start}px)`,
                   gridTemplateColumns: columns(graphW),
                 }}
-                onClick={(e) => row && onSelect(row, e.ctrlKey || e.metaKey)}
+                onMouseDown={(e) => {
+                  if (e.shiftKey) e.preventDefault();
+                }}
+                onClick={(e) =>
+                  row &&
+                  onSelect(
+                    row,
+                    e.ctrlKey || e.metaKey ? "compare" : e.shiftKey ? "range" : undefined,
+                  )
+                }
                 onContextMenu={(e) => {
                   if (!row) return;
                   e.preventDefault();
-                  onSelect(row);
+                  if (!inRange) onSelect(row);
                   onRowMenu(row, e.clientX, e.clientY);
                 }}
               >

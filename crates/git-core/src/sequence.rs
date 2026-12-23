@@ -178,6 +178,7 @@ pub(crate) fn rebase(
     onto: &str,
     interactive: bool,
     rebase_merges: bool,
+    autosquash: bool,
 ) -> Result<OpOutcome> {
     ensure_idle(git_dir)?;
     let mut args = vec!["rebase"];
@@ -186,6 +187,9 @@ pub(crate) fn rebase(
     }
     if rebase_merges {
         args.push("--rebase-merges");
+    }
+    if autosquash {
+        args.push("--autosquash");
     }
     args.extend(["--end-of-options", onto]);
     run_stoppable(git, dir, git_dir, &args, interactive)

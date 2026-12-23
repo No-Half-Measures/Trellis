@@ -69,6 +69,15 @@ pub(crate) fn discard_files(git: &Git, dir: &Path, files: &[StatusFile]) -> Resu
     Ok(())
 }
 
+pub(crate) fn check_inside(dir: &Path, file: &Path, path: &str) -> Result<()> {
+    if !file.canonicalize()?.starts_with(dir.canonicalize()?) {
+        return Err(Error::Refused(format!(
+            "{path} points outside the working tree."
+        )));
+    }
+    Ok(())
+}
+
 /// Joins a repo-relative path onto `dir`, refusing anything that escapes it.
 pub(crate) fn safe_join(dir: &Path, rel: &str) -> Result<std::path::PathBuf> {
     let rel = Path::new(rel);

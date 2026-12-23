@@ -69,6 +69,183 @@ impl Fixture {
     }
 }
 
+mod compare {
+    use super::*;
+    use git_core::{ChangeStatus::*, Error};
+
+    fn files(c: &git_core::Comparison) -> Vec<(&str, ChangeStatus)> {
+        c.files
+            .iter()
+            .map(|f| (f.path.as_str(), f.status))
+            .collect()
+    }
+
+    #[test]
+    fn diverged_branches() {
+        let f = Fixture::new();
+        let root = f.commit("common", "root", "root");
+        f.run(&["branch", "topic"]);
+        let main = f.commit("left", "left", "main");
+        f.run(&["switch", "topic"]);
+        f.commit("right", "one", "topic");
+        let tip = f.commit("right", "two", "again");
+        let s = f.session();
+        let c = s.compare("main", Some("refs/heads/topic"), false).unwrap();
+        assert_eq!((c.ahead, c.behind), (2, 1));
+        assert_eq!(c.merge_base.as_ref(), Some(&root));
+        assert_eq!(c.base, main);
+        assert_eq!(c.to.as_ref(), Some(&tip));
+        assert_eq!(files(&c), [("left", Deleted), ("right", Added)]);
+        let split = s.compare("main", Some("topic"), true).unwrap();
+        assert_eq!(split.base, root);
+        assert_eq!(files(&split), [("right", Added)]);
+    }
+
+    #[test]
+    fn committed_rename_with_edit() {
+        let f = Fixture::new();
+        f.write("gone", "removed\n");
+        let base = f.commit("old", "first\nsecond\n", "base");
+        f.run(&["mv", "old", "new"]);
+        f.run(&["rm", "gone"]);
+        f.write("new", "first\nsecond\nthird\n");
+        let tip = f.commit("added", "added\n", "move");
+        let s = f.session();
+        let c = s.compare("HEAD~1", Some(&tip), false).unwrap();
+        assert_eq!(c.from, base);
+        assert_eq!(
+            files(&c),
+            [("added", Added), ("gone", Deleted), ("new", Renamed)]
+        );
+        let stats = s.compare_stats(&base, Some(&tip)).unwrap();
+        assert_eq!((stats.added, stats.removed), (2, 1));
+        let rename = &c.files[2];
+        assert_eq!(rename.old_path.as_deref(), Some("old"));
+        let d = s
+            .compare_file(&base, Some(&tip), &rename.path, rename.old_path.as_deref())
+            .unwrap();
+        assert!(matches!(d.old, BlobContent::Text { text } if text == "first\nsecond\n"));
+        assert!(matches!(d.new, BlobContent::Text { text } if text == "first\nsecond\nthird\n"));
+    }
+
+    #[test]
+    fn working_tree_preserves_index() {
+        let f = Fixture::new();
+        for name in ["staged", "unstaged", "deleted", "old", "cached"] {
+            f.write(name, name);
+        }
+        let base = f.commit(".gitignore", "ignored\n", "base");
+        f.write("staged", "new");
+        f.run(&["add", "staged"]);
+        f.write("unstaged", "changed");
+        std::fs::remove_file(f.path().join("deleted")).unwrap();
+        std::fs::rename(f.path().join("old"), f.path().join("new")).unwrap();
+        f.run(&["rm", "--cached", "cached"]);
+        f.write("ignored", "ignored");
+        let special = "a space \u{e9} [a].txt";
+        f.write(special, "one\ntwo\n");
+        let status = f.run(&["status", "--porcelain"]);
+        let index = || std::fs::read(f.path().join(".git/index")).unwrap();
+        let before = index();
+        let s = f.session();
+        let c = s.compare("HEAD", None, false).unwrap();
+        assert_eq!(c.to, None);
+        assert_eq!(
+            files(&c),
+            [
+                (special, Added),
+                ("deleted", Deleted),
+                ("new", Renamed),
+                ("staged", Modified),
+                ("unstaged", Modified)
+            ]
+        );
+        assert_eq!(c.files[2].old_path.as_deref(), Some("old"));
+        let stats = s.compare_stats(&base, None).unwrap();
+        assert!(
+            stats
+                .files
+                .iter()
+                .any(|file| file.path == special && file.added == Some(2))
+        );
+        let d = s.compare_file(&base, None, special, None).unwrap();
+        assert!(matches!(d.old, BlobContent::Missing));
+        assert!(matches!(d.new, BlobContent::Text { text } if text == "one\ntwo\n"));
+        assert_eq!(index(), before);
+        assert_eq!(f.run(&["status", "--porcelain"]), status);
+    }
+
+    #[test]
+    fn revisions_and_unrelated_histories() {
+        let f = Fixture::new();
+        let root = f.commit("first", "first", "root");
+        f.run(&["tag", "-a", "release", "-m", "version"]);
+        f.run(&["switch", "--orphan", "other"]);
+        f.commit("second", "second", "unrelated");
+        let s = f.session();
+        for rev in ["", "unknown", "-x"] {
+            assert!(matches!(
+                s.compare(rev, Some("HEAD"), false),
+                Err(Error::Refused(_))
+            ));
+        }
+        let c = s.compare("release", Some("HEAD"), true).unwrap();
+        assert_eq!(c.from, root);
+        assert_eq!(c.base, root);
+        assert_eq!(c.merge_base, None);
+        assert_eq!(files(&c), [("first", Deleted), ("second", Added)]);
+    }
+
+    #[test]
+    fn missing_index_stays_missing() {
+        let f = Fixture::new();
+        f.commit("tracked", "same", "base");
+        let index = f.path().join(".git/index");
+        std::fs::remove_file(&index).unwrap();
+        f.write("new", "new");
+        let c = f.session().compare("HEAD", None, false).unwrap();
+        assert_eq!(files(&c), [("new", Added)]);
+        assert!(!index.exists());
+    }
+
+    #[test]
+    fn bare_repository_refuses_working_tree() {
+        let f = Fixture::new();
+        f.run(&["init", "--bare", "bare.git"]);
+        let s = Session::open(f.git.clone(), &f.path().join("bare.git"))
+            .unwrap()
+            .0;
+        assert!(
+            matches!(s.compare("HEAD", None, false), Err(Error::Refused(msg)) if msg.contains("bare"))
+        );
+    }
+
+    #[test]
+    fn disk_paths_and_symlinks() {
+        let f = Fixture::new();
+        let root = f.commit("file", "contents", "root");
+        let s = f.session();
+        assert!(matches!(
+            s.compare_file(&root, None, "../outside", None),
+            Err(Error::Refused(_))
+        ));
+        assert!(matches!(
+            s.compare_file(&root, None, "missing/file", None)
+                .unwrap()
+                .new,
+            BlobContent::Missing
+        ));
+        #[cfg(unix)]
+        use std::os::unix::fs::symlink;
+        #[cfg(windows)]
+        use std::os::windows::fs::symlink_file as symlink;
+        if symlink("file", f.path().join("link")).is_ok() {
+            let d = s.compare_file(&root, None, "link", None).unwrap();
+            assert!(matches!(d.new, BlobContent::Text { text } if text == "file"));
+        }
+    }
+}
+
 #[test]
 fn working_file_requires_an_existing_repo_path() {
     let f = Fixture::new();
@@ -91,6 +268,7 @@ fn working_file_requires_an_existing_repo_path() {
 #[test]
 fn working_file_refuses_a_link_outside_the_repo() {
     let f = Fixture::new();
+    let base = f.commit("base", "base", "base");
     let outside = tempfile::tempdir().unwrap();
     std::fs::write(outside.path().join("x"), "outside").unwrap();
     let link = f.path().join("link");
@@ -108,6 +286,10 @@ fn working_file_refuses_a_link_outside_the_repo() {
     #[cfg(unix)]
     let created = std::os::unix::fs::symlink(outside.path(), &link).is_ok();
     if created {
+        assert!(matches!(
+            f.session().compare_file(&base, None, "link/x", None),
+            Err(git_core::Error::Refused(_))
+        ));
         assert!(link.join("x").is_file());
         assert!(matches!(
             f.session().working_file("link/x"),

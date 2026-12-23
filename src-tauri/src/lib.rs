@@ -14,11 +14,12 @@ use accounts::Account;
 use error::IpcError;
 use git_core::{
     Blame, BlobContent, Cancel, CheckoutTarget, CommitDetails, CommitOptions, CommitResult,
-    CommitStats, ConflictFile, DiffSide, FileDiff, FileHistoryEntry, Git, GraphOptions, GraphRow,
-    GraphSummary, HunkSelection, LfsInfo, LfsLock, LineAction, MergeMode, OpControl, OpOutcome,
-    OpState, Progress, PullMode, PullRequestRef, PushOptions, RefList, Remote, RepoSummary,
-    RepoWatcher, ResetMode, Resolution, Session, StashAction, StashOptions, StatusFile, Submodule,
-    UndoState, WorkingDiff, WorkingStatus, WorkingTexts, Worktree, WorktreeTarget,
+    CommitStats, Comparison, ConflictFile, DiffSide, FileDiff, FileHistoryEntry, Git, GraphOptions,
+    GraphRow, GraphSummary, HunkSelection, LfsInfo, LfsLock, LineAction, MergeMode, OpControl,
+    OpOutcome, OpState, Progress, PullMode, PullRequestRef, PushOptions, RefList, Remote,
+    RepoSummary, RepoWatcher, ResetMode, Resolution, Session, StashAction, StashOptions,
+    StatusFile, Submodule, UndoState, WorkingDiff, WorkingStatus, WorkingTexts, Worktree,
+    WorktreeTarget,
 };
 use helper::{AskpassPrompt, EditRequest, HelperClosed, HelperEvent, HelperServer};
 use hosting::{
@@ -640,6 +641,23 @@ session_command!(row_of(oid: String) -> Option<u32>, |s| s.row_of(&oid));
 session_command!(search(query: String) -> Vec<u32>, |s| s.search(&query));
 session_command!(commit_details(oid: String) -> CommitDetails, |s| s
     .commit_details(&oid));
+session_command!(
+    compare(from: String, to: Option<String>, since_split: bool) -> Comparison,
+    |s| s.compare(&from, to.as_deref(), since_split)
+);
+session_command!(
+    compare_stats(base: String, to: Option<String>) -> CommitStats,
+    |s| s.compare_stats(&base, to.as_deref())
+);
+session_command!(
+    compare_file(
+        base: String,
+        to: Option<String>,
+        path: String,
+        old_path: Option<String>,
+    ) -> FileDiff,
+    |s| s.compare_file(&base, to.as_deref(), &path, old_path.as_deref())
+);
 session_command!(commit_stats(oid: String) -> CommitStats, |s| s
     .commit_stats(&oid));
 session_command!(
@@ -1058,6 +1076,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commit_details,
             commit_stats,
             file_diff,
+            compare,
+            compare_stats,
+            compare_file,
             file_at,
             file_history,
             blame,

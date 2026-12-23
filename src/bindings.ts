@@ -42,6 +42,9 @@ export const commands = {
 	commitDetails: (sessionId: number, oid: string, options?: InvokeOptions) => __TAURI_INVOKE<CommitDetails_Serialize>("commit_details", { sessionId, oid }, options),
 	commitStats: (sessionId: number, oid: string, options?: InvokeOptions) => __TAURI_INVOKE<CommitStats_Serialize>("commit_stats", { sessionId, oid }, options),
 	fileDiff: (sessionId: number, oid: string, path: string, oldPath: string | null, options?: InvokeOptions) => __TAURI_INVOKE<FileDiff>("file_diff", { sessionId, oid, path, oldPath }, options),
+	compare: (sessionId: number, from: string, to: string | null, sinceSplit: boolean, options?: InvokeOptions) => __TAURI_INVOKE<Comparison_Serialize>("compare", { sessionId, from, to, sinceSplit }, options),
+	compareStats: (sessionId: number, base: string, to: string | null, options?: InvokeOptions) => __TAURI_INVOKE<CommitStats_Serialize>("compare_stats", { sessionId, base, to }, options),
+	compareFile: (sessionId: number, base: string, to: string | null, path: string, oldPath: string | null, options?: InvokeOptions) => __TAURI_INVOKE<FileDiff>("compare_file", { sessionId, base, to, path, oldPath }, options),
 	fileAt: (sessionId: number, oid: string, path: string, options?: InvokeOptions) => __TAURI_INVOKE<BlobContent>("file_at", { sessionId, oid, path }, options),
 	fileHistory: (sessionId: number, oid: string, path: string, options?: InvokeOptions) => __TAURI_INVOKE<FileHistoryEntry_Serialize[]>("file_history", { sessionId, oid, path }, options),
 	blame: (sessionId: number, oid: string, path: string, options?: InvokeOptions) => __TAURI_INVOKE<Blame>("blame", { sessionId, oid, path }, options),
@@ -330,6 +333,28 @@ export type CommitStatus = {
 	state: CommitState,
 	/**  The web page with the results. */
 	url: string,
+};
+
+export type Comparison = Comparison_Serialize | Comparison_Deserialize;
+
+export type Comparison_Deserialize = {
+	from: string,
+	to?: string | null,
+	base: string,
+	mergeBase?: string | null,
+	ahead: number,
+	behind: number,
+	files: FileChange_Deserialize[],
+};
+
+export type Comparison_Serialize = {
+	from: string,
+	to: string | null,
+	base: string,
+	mergeBase: string | null,
+	ahead: number,
+	behind: number,
+	files: FileChange_Serialize[],
 };
 
 /**

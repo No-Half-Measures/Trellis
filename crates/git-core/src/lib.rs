@@ -7,6 +7,7 @@ mod branch;
 mod cli;
 mod coauthor;
 mod commit;
+mod compare;
 mod conflict;
 mod error;
 mod history;
@@ -34,6 +35,7 @@ pub use commit::{
     BlobContent, ChangeStatus, CommitDetails, CommitStats, FileChange, FileDiff, FileStat,
     Signature,
 };
+pub use compare::Comparison;
 pub use conflict::{ConflictFile, MergeChunk, Resolution};
 pub use error::{Error, Result};
 pub use history::{GraphEdge, GraphOptions, GraphRow, GraphSummary, RefKind, RefLabel};

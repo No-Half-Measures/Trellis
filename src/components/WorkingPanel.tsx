@@ -1,5 +1,6 @@
-import { useImperativeHandle, useState, type MouseEvent, type Ref } from "react";
+import { useEffect, useImperativeHandle, useState, type MouseEvent, type Ref } from "react";
 import { commands } from "../bindings";
+import { emptyDraft, loadDraft, saveDraft } from "../lib/commitDraft";
 import { shortOid, splitPath } from "../lib/format";
 import { listKeys } from "../lib/listKeys";
 import { copyPathItems, openFileItems } from "../lib/repoActions";
@@ -73,6 +74,8 @@ export function WorkingPanel(props: Props) {
     onToggleTree,
     ref,
     sessionId,
+    root,
+    headOid,
     status,
     busy,
     run,
@@ -81,12 +84,9 @@ export function WorkingPanel(props: Props) {
     onOpen,
     onCommitted,
   } = props;
-  const [summary, setSummary] = useState("");
-  const [body, setBody] = useState("");
-  const [amend, setAmend] = useState(false);
-  const [signoff, setSignoff] = useState(false);
-  /** HEAD's message as loaded for amend, to tell whether the user edited it. */
-  const [loaded, setLoaded] = useState<string | null>(null);
+  const [draft, setDraft] = useState(() => loadDraft(root));
+  const { summary, body, amend, signoff, loaded, amendHead } = draft;
+  useEffect(() => saveDraft(root, draft), [root, draft]);
 
   const [filter, setFilter] = useState("");
   const matches = fileMatcher(filter);
@@ -161,23 +161,31 @@ export function WorkingPanel(props: Props) {
     !busy &&
     summary.trim() !== "" &&
     status.conflicted.length === 0 &&
-    (amend || status.staged.length > 0);
+    (amend ? headOid !== null && headOid === amendHead : status.staged.length > 0);
+
+  const leaveAmend = () => {
+    setDraft({
+      ...emptyDraft,
+      signoff,
+      ...(loaded !== null && message === loaded.trim() ? {} : { summary, body }),
+    });
+  };
+
+  if (amend && !busy && headOid !== null && headOid !== amendHead) leaveAmend();
 
   const toggleAmend = async (on: boolean) => {
-    setAmend(on);
-    if (on && !summary && !body) {
+    if (!on) return leaveAmend();
+    if (!headOid) return;
+    setDraft({ ...draft, amend: true, amendHead: headOid });
+    if (!summary && !body) {
       const head = await commands.headMessage(sessionId).catch(() => null);
       if (head === null) return;
       const [first, ...rest] = head.split("\n");
-      setSummary(first);
-      setBody(rest.join("\n").trim());
-      setLoaded(head);
-    } else if (!on && loaded !== null) {
-      if (message === loaded.trim()) {
-        setSummary("");
-        setBody("");
-      }
-      setLoaded(null);
+      setDraft((current) =>
+        current.amendHead === headOid
+          ? { ...current, summary: first, body: rest.join("\n").trim(), loaded: head }
+          : current,
+      );
     }
   };
 
@@ -192,10 +200,8 @@ export function WorkingPanel(props: Props) {
       },
     );
     if (!result) return;
-    setSummary("");
-    setBody("");
-    setAmend(false);
-    setLoaded(null);
+    saveDraft(root, emptyDraft);
+    setDraft((current) => ({ ...emptyDraft, signoff: current.signoff }));
     onCommitted(result.oid);
   };
 
@@ -273,7 +279,7 @@ export function WorkingPanel(props: Props) {
       }
     }
     if (single) {
-      const { headOid, onOpenHead } = props;
+      const { onOpenHead } = props;
       const path = pathAtHead(file, status.staged);
       const openHead = (mode: "history" | "blame") => {
         if (headOid && path) onOpenHead(headOid, path, mode);
@@ -290,7 +296,7 @@ export function WorkingPanel(props: Props) {
         ...openFileItems(props, file),
       );
     }
-    return [...items, "separator", ...copyPathItems(props.root, folder ? [folder] : names)];
+    return [...items, "separator", ...copyPathItems(root, folder ? [folder] : names)];
   };
 
   const fileRow = (
@@ -528,7 +534,9 @@ export function WorkingPanel(props: Props) {
         <div className="summary-row">
           <input
             value={summary}
-            onChange={(e) => setSummary(e.currentTarget.value.replace(/\n/g, " "))}
+            onChange={(e) =>
+              setDraft({ ...draft, summary: e.currentTarget.value.replace(/\n/g, " ") })
+            }
             placeholder="Summary"
             aria-label="Commit summary"
           />
@@ -541,7 +549,7 @@ export function WorkingPanel(props: Props) {
         </div>
         <textarea
           value={body}
-          onChange={(e) => setBody(e.currentTarget.value)}
+          onChange={(e) => setDraft({ ...draft, body: e.currentTarget.value })}
           placeholder="Description"
           aria-label="Commit description"
           rows={5}
@@ -556,6 +564,7 @@ export function WorkingPanel(props: Props) {
             <input
               type="checkbox"
               checked={amend}
+              disabled={!amend && !headOid}
               onChange={(e) => void toggleAmend(e.currentTarget.checked)}
             />
             Amend
@@ -564,7 +573,7 @@ export function WorkingPanel(props: Props) {
             <input
               type="checkbox"
               checked={signoff}
-              onChange={(e) => setSignoff(e.currentTarget.checked)}
+              onChange={(e) => setDraft({ ...draft, signoff: e.currentTarget.checked })}
             />
             Sign off
           </label>

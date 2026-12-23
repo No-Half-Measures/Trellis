@@ -2144,6 +2144,23 @@ p.small {
   border-bottom: 1px solid var(--border);
 }
 
+.todo-row:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.todo-row[draggable="true"] {
+  cursor: grab;
+}
+
+.todo-row[data-landing="before"] {
+  box-shadow: inset 0 2px var(--accent);
+}
+
+.todo-row[data-landing="after"] {
+  box-shadow: inset 0 -2px var(--accent);
+}
+
 .todo-row:last-child {
   border-bottom: 0;
 }

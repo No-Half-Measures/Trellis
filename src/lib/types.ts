@@ -20,6 +20,7 @@ export type GraphSummary = B.GraphSummary_Serialize;
 export type GraphOptions = B.GraphOptions_Serialize;
 export type CommitDetails = B.CommitDetails_Serialize;
 export type CommitStats = B.CommitStats_Serialize;
+export type Comparison = B.Comparison_Serialize;
 export type FileStat = B.FileStat_Serialize;
 export type FileChange = B.FileChange_Serialize;
 export type FileHistoryEntry = B.FileHistoryEntry_Serialize;

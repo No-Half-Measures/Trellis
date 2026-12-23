@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, RwLock, TryLockError};
 use crate::branch::{self, CheckoutTarget};
 use crate::cli::{Cancel, Git, Progress};
 use crate::commit::{self, BlobContent, CommitDetails, CommitStats, FileDiff};
+use crate::compare::{self, Comparison};
 use crate::conflict::{self, ConflictFile, Resolution};
 use crate::error::{Error, Result};
 use crate::history::{CommitGraph, GraphOptions, GraphRow, GraphSummary};
@@ -76,18 +77,13 @@ impl Session {
         #[cfg(windows)]
         let path = &path.replace('/', "\\");
         let file = std::path::absolute(worktree::safe_join(&self.dir, path)?)?;
-        let resolved = file.canonicalize().map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
+        worktree::check_inside(&self.dir, &file, path).map_err(|e| {
+            if matches!(&e, Error::Io(err) if err.kind() == std::io::ErrorKind::NotFound) {
                 Error::Refused(format!("{path} is not in the working tree any more."))
             } else {
-                e.into()
+                e
             }
         })?;
-        if !resolved.starts_with(self.dir.canonicalize()?) {
-            return Err(Error::Refused(format!(
-                "{path} points outside the working tree."
-            )));
-        }
         Ok(file)
     }
 
@@ -182,6 +178,42 @@ impl Session {
     pub fn file_diff(&self, oid: &str, path: &str, old_path: Option<&str>) -> Result<FileDiff> {
         let repo = self.repo();
         commit::file_diff(&self.blobs(&repo), oid, path, old_path)
+    }
+
+    fn comparison<T>(
+        &self,
+        to: Option<&str>,
+        read: impl FnOnce(&commit::BlobSource<'_>) -> Result<T>,
+    ) -> Result<T> {
+        let repo = self.repo();
+        let src = self.blobs(&repo);
+        if to.is_some() {
+            return read(&src);
+        }
+        if self.repo.work_dir().is_none() {
+            return Err(Error::Refused(
+                "A bare repository has no working tree to compare.".into(),
+            ));
+        }
+        self.filtered(|| read(&src))
+    }
+
+    pub fn compare(&self, from: &str, to: Option<&str>, since_split: bool) -> Result<Comparison> {
+        self.comparison(to, |src| compare::compare(src, from, to, since_split))
+    }
+
+    pub fn compare_stats(&self, base: &str, to: Option<&str>) -> Result<CommitStats> {
+        self.comparison(to, |src| compare::stats(src, base, to))
+    }
+
+    pub fn compare_file(
+        &self,
+        base: &str,
+        to: Option<&str>,
+        path: &str,
+        old_path: Option<&str>,
+    ) -> Result<FileDiff> {
+        self.comparison(to, |src| compare::file(src, base, to, path, old_path))
     }
 
     pub fn file_at(&self, oid: &str, path: &str) -> Result<BlobContent> {

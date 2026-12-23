@@ -20,7 +20,7 @@ pub(crate) struct BlobSource<'a> {
 }
 
 /// Larger blobs are not sent to the UI.
-const MAX_BLOB_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_BLOB_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -268,7 +268,7 @@ pub(crate) fn commit_stats(
 
 /// Parses `--numstat -z`: `added\tremoved\tpath\0`, or for a rename
 /// `added\tremoved\t\0old\0new\0`; binary files count as `-`.
-fn parse_numstat(data: &[u8]) -> CommitStats {
+pub(crate) fn parse_numstat(data: &[u8]) -> CommitStats {
     let text = String::from_utf8_lossy(data);
     let mut fields = text.split('\0');
     let mut stats = CommitStats::default();
@@ -345,10 +345,14 @@ fn blob_at(src: &BlobSource<'_>, commit: &gix::Commit<'_>, path: &str) -> Result
                 .stdout
         }
     };
-    let Some(pointer) = Pointer::parse(&data) else {
-        return Ok(classify(path, &data));
+    content(src.repo, path, &data)
+}
+
+pub(crate) fn content(repo: &gix::Repository, path: &str, data: &[u8]) -> Result<BlobContent> {
+    let Some(pointer) = Pointer::parse(data) else {
+        return Ok(classify(path, data));
     };
-    let object = pointer.object(src.repo);
+    let object = pointer.object(repo);
     let size = pointer.size;
     Ok(if !object.is_file() {
         BlobContent::LfsPointer { size }

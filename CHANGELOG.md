@@ -3,7 +3,7 @@
 Each version has a section named after it, which becomes the text of its
 release and of the update notice in the app.
 
-## Unreleased
+## 1.4.0
 
 You can now edit a commit's message, squash or drop commits, and add staged
 changes to an older commit from the graph. In an interactive rebase you can

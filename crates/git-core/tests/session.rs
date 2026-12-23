@@ -418,6 +418,85 @@ mod working_tree {
     }
 
     #[test]
+    fn working_texts_include_context_between_hunks() {
+        let f = Fixture::new();
+        let old = "first\n1\n2\n3\n4\n5\n6\n7\n8\nlast";
+        let new = "start\n1\n2\n3\n4\n5\n6\n7\n8\nend";
+        f.commit("a", old, "c1");
+        f.write("a", new);
+        let s = f.session();
+        assert_eq!(
+            s.working_diff(DiffSide::Unstaged, "a", None)
+                .unwrap()
+                .hunks
+                .len(),
+            2
+        );
+        let texts = s
+            .working_texts(DiffSide::Unstaged, "a", None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(texts.old, old);
+        assert_eq!(texts.new, new);
+    }
+
+    #[test]
+    fn working_texts_follow_staged_rename() {
+        let f = Fixture::new();
+        f.commit("a", "unchanged line\nold\n", "c1");
+        f.run(&["mv", "a", "b"]);
+        f.write("b", "unchanged line\nnew\n");
+        f.run(&["add", "b"]);
+        let texts = f
+            .session()
+            .working_texts(DiffSide::Staged, "b", Some("a"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(texts.old, "unchanged line\nold");
+        assert_eq!(texts.new, "unchanged line\nnew");
+    }
+
+    #[test]
+    fn working_texts_for_untracked_file() {
+        let f = Fixture::new();
+        f.write("a", "new\n");
+        let texts = f
+            .session()
+            .working_texts(DiffSide::Unstaged, "a", None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(texts.old, "");
+        assert_eq!(texts.new, "new");
+    }
+
+    #[test]
+    fn working_texts_strip_crlf() {
+        let f = Fixture::new();
+        f.run(&["config", "core.autocrlf", "false"]);
+        f.commit("a", "one\r\ntwo\r\n", "c1");
+        f.write("a", "one\r\nthree\r\n");
+        let texts = f
+            .session()
+            .working_texts(DiffSide::Unstaged, "a", None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(texts.old, "one\ntwo");
+        assert_eq!(texts.new, "one\nthree");
+    }
+
+    #[test]
+    fn working_texts_skip_large_diffs() {
+        let f = Fixture::new();
+        f.write("a", &"x".repeat(512 * 1024));
+        assert!(
+            f.session()
+                .working_texts(DiffSide::Unstaged, "a", None)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
     fn stage_and_unstage_selected_lines() {
         let f = Fixture::new();
         f.commit("a.txt", "a\nb\nc\n", "c1");

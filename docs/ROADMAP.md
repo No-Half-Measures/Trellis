@@ -7,7 +7,7 @@ Sizes are rough: S is a day or two of work, M is up to a week, L is longer.
 
 ## Next release
 
-- [ ] **Word highlights and syntax colors** in the staging view (M).
+Everything planned for it is built.
 
 ## After that
 

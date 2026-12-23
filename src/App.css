@@ -1678,6 +1678,16 @@ p.small {
   background: color-mix(in srgb, var(--deleted) 14%, transparent);
 }
 
+.diff-line.added .changed {
+  background: color-mix(in srgb, var(--added) 12%, transparent);
+  box-shadow: inset 0 -2px color-mix(in srgb, var(--added) 70%, transparent);
+}
+
+.diff-line.removed .changed {
+  background: color-mix(in srgb, var(--deleted) 12%, transparent);
+  box-shadow: inset 0 -2px color-mix(in srgb, var(--deleted) 70%, transparent);
+}
+
 .diff-line.picked {
   box-shadow: inset 3px 0 var(--accent);
 }
@@ -2271,6 +2281,10 @@ button.danger-button {
 
 /* Windows contrast themes drop background colors, which mark selected rows. */
 @media (forced-colors: active) {
+  .diff-line .changed {
+    text-decoration: underline;
+  }
+
   .selected,
   .tab.active,
   .diff-line.picked,

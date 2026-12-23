@@ -43,7 +43,7 @@ pub use log::{Blame, BlameCommit, BlameLine, FileHistoryEntry};
 pub use ops::{clone_repo, init_repo};
 pub use patch::{
     DiffLine, DiffSide, Hunk, HunkSelection, LfsChange, LineAction, LineKind, SubmoduleChange,
-    WorkingDiff,
+    WorkingDiff, WorkingTexts,
 };
 pub use refs::{BranchRef, RefList, StashRef, Upstream};
 pub use remote::{PullMode, PullRequestRef, PushOptions, Remote};

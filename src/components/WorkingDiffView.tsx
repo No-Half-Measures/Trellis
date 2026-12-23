@@ -1,9 +1,11 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { KeyboardEvent, useId, useRef, useState } from "react";
+import { KeyboardEvent, memo, useId, useRef, useState } from "react";
 import { commands } from "../bindings";
 import { formatSize } from "../lib/format";
-import type { DiffLine, HunkSelection, LineAction, Run, WorkingDiff } from "../lib/types";
+import { languageFor, loadSyntax, syntaxSpans, wordRanges, type Syntax } from "../lib/highlight";
+import type { DiffLine, Hunk, HunkSelection, LineAction, Run, WorkingDiff } from "../lib/types";
 import { useAsync } from "../lib/useAsync";
+import { useDark } from "../lib/useDark";
 import { SubmoduleMove } from "./DiffView";
 import type { WorkingFile } from "./WorkingPanel";
 
@@ -27,12 +29,67 @@ const lfsSize = (size: number | null) => (size === null ? "not in LFS" : formatS
 /** A selected line, as `hunk:index`. */
 const lineKey = (hunk: number, index: number) => `${hunk}:${index}`;
 
+const LineText = memo(function LineText({
+  line,
+  hunk,
+  syntax,
+  dark,
+}: {
+  line: DiffLine;
+  hunk: Hunk;
+  syntax?: Syntax;
+  dark: boolean;
+}) {
+  const spans = syntaxSpans(syntax, line, dark);
+  const words = wordRanges(hunk, line);
+  if (!spans.length && !words.length) return line.text;
+
+  const parts = [];
+  let i = 0,
+    j = 0;
+  for (let pos = 0; pos < line.text.length;) {
+    const span = spans[i];
+    const word = words[j];
+    const colored = span && span.from <= pos;
+    const changed = word && word.from <= pos;
+    const end = Math.min(
+      colored ? span.to : (span?.from ?? line.text.length),
+      changed ? word.to : (word?.from ?? line.text.length),
+    );
+    const classes = [colored && span.classes, changed && "changed"].filter(Boolean).join(" ");
+    const text = line.text.slice(pos, end);
+    parts.push(
+      classes ? (
+        <span key={pos} className={classes}>
+          {text}
+        </span>
+      ) : (
+        text
+      ),
+    );
+    if (span?.to === end) i++;
+    if (word?.to === end) j++;
+    pos = end;
+  }
+  return parts;
+});
+
 export function WorkingDiffView({ sessionId, file, tick, busy, run, onSide, onClose }: Props) {
   const { path, oldPath, side } = file;
   const fileKey = `${sessionId}:${side}:${path}:${oldPath}`;
   const { data: diff, error } = useAsync<WorkingDiff>(
     `${fileKey}:${tick}`,
     () => commands.workingDiff(sessionId, side, path, oldPath),
+    fileKey,
+  );
+
+  const dark = useDark();
+  const { data: syntax } = useAsync(
+    diff?.hunks.length && languageFor(path) ? `${fileKey}:${diff.diffId}` : null,
+    async () => {
+      const texts = await commands.workingTexts(sessionId, side, path, oldPath);
+      return texts && loadSyntax(path, texts);
+    },
     fileKey,
   );
 
@@ -309,7 +366,7 @@ export function WorkingDiffView({ sessionId, file, tick, busy, run, onSide, onCl
                       {line.kind === "added" ? "+" : line.kind === "removed" ? "−" : " "}
                     </span>
                     <span className="text">
-                      {line.text}
+                      <LineText line={line} hunk={diff.hunks[hunk]} syntax={syntax} dark={dark} />
                       {line.noNewline && <span className="muted"> ⏎̸ no newline at end</span>}
                     </span>
                   </div>

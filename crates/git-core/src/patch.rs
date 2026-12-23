@@ -46,6 +46,13 @@ pub struct WorkingDiff {
     pub hunks: Vec<Hunk>,
 }
 
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkingTexts {
+    pub old: String,
+    pub new: String,
+}
+
 /// Sizes of an LFS file's contents; `None` where it is not in LFS.
 #[derive(Debug, Clone, Serialize, specta::Type, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -129,7 +136,7 @@ struct RawHunk {
     lines: Vec<Vec<u8>>,
 }
 
-fn diff_args(side: DiffSide, path: &str, old_path: Option<&str>) -> Vec<OsString> {
+fn diff_args(side: DiffSide, path: &str, old_path: Option<&str>, context: usize) -> Vec<OsString> {
     let mut args: Vec<OsString> = [
         "-c",
         "core.quotePath=false",
@@ -139,7 +146,7 @@ fn diff_args(side: DiffSide, path: &str, old_path: Option<&str>) -> Vec<OsString
         "--no-textconv",
         "--src-prefix=a/",
         "--dst-prefix=b/",
-        "-U3",
+        &format!("-U{context}"),
         "--submodule=short",
         "--ignore-submodules=dirty",
     ]
@@ -165,8 +172,9 @@ fn raw_diff(
     side: DiffSide,
     path: &str,
     old_path: Option<&str>,
+    context: usize,
 ) -> Result<(Vec<u8>, bool)> {
-    let out = git.run(dir, diff_args(side, path, old_path))?;
+    let out = git.run(dir, diff_args(side, path, old_path, context))?;
     if !out.stdout.is_empty() || side == DiffSide::Staged {
         return Ok((out.stdout, false));
     }
@@ -212,7 +220,7 @@ pub(crate) fn working_diff(
     path: &str,
     old_path: Option<&str>,
 ) -> Result<WorkingDiff> {
-    let (raw, untracked) = raw_diff(git, dir, side, path, old_path)?;
+    let (raw, untracked) = raw_diff(git, dir, side, path, old_path, 3)?;
     let parsed = parse(&raw);
     let line_count: usize = parsed.hunks.iter().map(|h| h.lines.len()).sum();
     let too_large = line_count > MAX_DIFF_LINES;
@@ -231,6 +239,41 @@ pub(crate) fn working_diff(
         submodule,
         lfs,
     })
+}
+
+pub(crate) fn working_texts(
+    git: &Git,
+    dir: &Path,
+    side: DiffSide,
+    path: &str,
+    old_path: Option<&str>,
+) -> Result<Option<WorkingTexts>> {
+    const MAX_BYTES: usize = 512 * 1024;
+    let (raw, _) = raw_diff(git, dir, side, path, old_path, 1_000_000)?;
+    if raw.len() > MAX_BYTES {
+        return Ok(None);
+    }
+    let diff = parse(&raw);
+    if diff.binary
+        || diff.hunks.is_empty()
+        || submodule_change(&diff).is_some()
+        || lfs_change(&diff).is_some()
+    {
+        return Ok(None);
+    }
+    let text = |sign| {
+        diff.hunks
+            .iter()
+            .flat_map(|h| &h.lines)
+            .filter(|line| line[0] == b' ' || line[0] == sign)
+            .map(|line| display_text(line))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    Ok(Some(WorkingTexts {
+        old: text(b'-'),
+        new: text(b'+'),
+    }))
 }
 
 /// Recognizes a diff whose only content is `Subproject commit` lines of a
@@ -329,6 +372,12 @@ fn parse_hunk_header(line: &[u8]) -> Option<RawHunk> {
     })
 }
 
+fn display_text(raw: &[u8]) -> String {
+    String::from_utf8_lossy(&raw[1..])
+        .trim_end_matches(['\n', '\r'])
+        .to_owned()
+}
+
 fn display_hunks(diff: &RawDiff) -> Vec<Hunk> {
     diff.hunks
         .iter()
@@ -336,10 +385,7 @@ fn display_hunks(diff: &RawDiff) -> Vec<Hunk> {
             let (mut old, mut new) = (h.old_start, h.new_start);
             let mut lines: Vec<DiffLine> = Vec::with_capacity(h.lines.len());
             for raw in &h.lines {
-                let body = &raw[1..];
-                let text = String::from_utf8_lossy(body)
-                    .trim_end_matches(['\n', '\r'])
-                    .to_owned();
+                let text = display_text(raw);
                 let kind = match raw[0] {
                     b'+' => LineKind::Added,
                     b'-' => LineKind::Removed,
@@ -481,7 +527,7 @@ pub(crate) fn apply_lines(
         LineAction::Stage | LineAction::Discard => DiffSide::Unstaged,
         LineAction::Unstage => DiffSide::Staged,
     };
-    let (raw, untracked) = raw_diff(git, dir, side, path, old_path)?;
+    let (raw, untracked) = raw_diff(git, dir, side, path, old_path, 3)?;
     if diff_id(&raw) != expected_id {
         return Err(Error::Stale);
     }

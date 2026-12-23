@@ -18,7 +18,7 @@ use git_core::{
     GraphSummary, HunkSelection, LfsInfo, LfsLock, LineAction, MergeMode, OpControl, OpOutcome,
     OpState, Progress, PullMode, PullRequestRef, PushOptions, RefList, Remote, RepoSummary,
     RepoWatcher, ResetMode, Resolution, Session, StashAction, StashOptions, StatusFile, Submodule,
-    UndoState, WorkingDiff, WorkingStatus, Worktree, WorktreeTarget,
+    UndoState, WorkingDiff, WorkingStatus, WorkingTexts, Worktree, WorktreeTarget,
 };
 use helper::{AskpassPrompt, EditRequest, HelperClosed, HelperEvent, HelperServer};
 use hosting::{
@@ -661,6 +661,10 @@ session_command!(
     |s| s.working_diff(side, &path, old_path.as_deref())
 );
 session_command!(
+    working_texts(side: DiffSide, path: String, old_path: Option<String>) -> Option<WorkingTexts>,
+    |s| s.working_texts(side, &path, old_path.as_deref())
+);
+session_command!(
     apply_lines(
         path: String,
         old_path: Option<String>,
@@ -1059,6 +1063,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             blame,
             status,
             working_diff,
+            working_texts,
             apply_lines,
             stage_files,
             unstage_files,

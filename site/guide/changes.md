@@ -17,6 +17,9 @@ Point at a file to stage, discard or stash it. To stage part of it, open the
 file, then use **Stage hunk**, or click single lines and choose **Stage
 lines**. `Shift`+click selects a range.
 
+The open file shows syntax colors and highlights changed words within
+changed lines. Very large files appear without syntax colors.
+
 Right-click a file here or in a commit to see its history, check blame, copy
 its path, open the current version in your editor or show it in Explorer.
 You can also right-click several selected changes to stage, unstage, stash or

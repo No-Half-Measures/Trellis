@@ -27,6 +27,8 @@ export type Progress = B.Progress_Deserialize;
 export type WorkingStatus = B.WorkingStatus_Serialize;
 export type StatusFile = B.StatusFile_Serialize;
 export type WorkingDiff = B.WorkingDiff_Serialize;
+export type WorkingTexts = B.WorkingTexts;
+export type Hunk = B.Hunk_Serialize;
 export type DiffLine = B.DiffLine_Serialize;
 export type HunkSelection = B.HunkSelection_Deserialize;
 export type { CommitResult, DiffSide, LineAction, RepoChanged, StashAction } from "../bindings";

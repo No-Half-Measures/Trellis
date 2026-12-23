@@ -47,6 +47,7 @@ export const commands = {
 	blame: (sessionId: number, oid: string, path: string, options?: InvokeOptions) => __TAURI_INVOKE<Blame>("blame", { sessionId, oid, path }, options),
 	status: (sessionId: number, options?: InvokeOptions) => __TAURI_INVOKE<WorkingStatus_Serialize>("status", { sessionId }, options),
 	workingDiff: (sessionId: number, side: DiffSide, path: string, oldPath: string | null, options?: InvokeOptions) => __TAURI_INVOKE<WorkingDiff_Serialize>("working_diff", { sessionId, side, path, oldPath }, options),
+	workingTexts: (sessionId: number, side: DiffSide, path: string, oldPath: string | null, options?: InvokeOptions) => __TAURI_INVOKE<WorkingTexts | null>("working_texts", { sessionId, side, path, oldPath }, options),
 	applyLines: (sessionId: number, path: string, oldPath: string | null, action: LineAction, selection: HunkSelection_Deserialize[], diffId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("apply_lines", { sessionId, path, oldPath, action, selection, diffId }, options),
 	stageFiles: (sessionId: number, paths: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("stage_files", { sessionId, paths }, options),
 	unstageFiles: (sessionId: number, paths: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("unstage_files", { sessionId, paths }, options),
@@ -1297,6 +1298,11 @@ export type WorkingStatus_Serialize = {
 	 *  cannot stage.
 	 */
 	dirtySubmodules: string[],
+};
+
+export type WorkingTexts = {
+	old: string,
+	new: string,
 };
 
 export type Worktree = Worktree_Serialize | Worktree_Deserialize;

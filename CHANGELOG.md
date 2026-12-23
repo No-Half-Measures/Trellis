@@ -5,6 +5,8 @@ release and of the update notice in the app.
 
 ## Unreleased
 
+The staging view now shows syntax colors and highlights changed words.
+
 Trellis now keeps unfinished commit messages when you close the tab or the app.
 
 You can now view changed files as a folder tree in uncommitted changes and

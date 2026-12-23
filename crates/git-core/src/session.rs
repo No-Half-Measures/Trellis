@@ -11,7 +11,7 @@ use crate::history::{CommitGraph, GraphOptions, GraphRow, GraphSummary};
 use crate::identity::{self, Identity};
 use crate::lfs::{self, LfsInfo, LfsLock};
 use crate::log::{self, Blame, FileHistoryEntry};
-use crate::patch::{self, DiffSide, HunkSelection, LineAction, WorkingDiff};
+use crate::patch::{self, DiffSide, HunkSelection, LineAction, WorkingDiff, WorkingTexts};
 use crate::refs::{self, RefList};
 use crate::remote::{self, PullMode, PullRequestRef, PushOptions, Remote};
 use crate::repo::{self, RepoSummary};
@@ -312,6 +312,15 @@ impl Session {
         old_path: Option<&str>,
     ) -> Result<WorkingDiff> {
         self.filtered(|| patch::working_diff(&self.git, &self.dir, side, path, old_path))
+    }
+
+    pub fn working_texts(
+        &self,
+        side: DiffSide,
+        path: &str,
+        old_path: Option<&str>,
+    ) -> Result<Option<WorkingTexts>> {
+        self.filtered(|| patch::working_texts(&self.git, &self.dir, side, path, old_path))
     }
 
     pub fn apply_lines(

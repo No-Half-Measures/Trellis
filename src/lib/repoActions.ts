@@ -24,10 +24,12 @@ import type {
   Worktree,
 } from "./types";
 
+export type CompareSide = { rev: string; label: string };
 export type RefSection = "local" | "remote" | "tag";
 
 /** What menu actions need from the repository view. */
 export interface ActionContext {
+  compare: (from: CompareSide, to: CompareSide | null) => void;
   sessionId: number;
   refs: RefList | undefined;
   run: Run;
@@ -540,6 +542,7 @@ export function commitMenu(ctx: ActionContext, row: GraphRow): MenuItem[] {
   if (row.isStash) return [copy(row.oid)];
   const head = ctx.refs?.headBranch ?? null;
   const isHead = row.oid === ctx.refs?.headOid;
+  const commit = { rev: row.oid, label: shortOid(row.oid) };
   const label = `${shortOid(row.oid)} ${row.summary}`;
   const branches = row.refs.filter((r) => r.kind === "local" || r.kind === "remote");
 
@@ -605,16 +608,39 @@ export function commitMenu(ctx: ActionContext, row: GraphRow): MenuItem[] {
       onSelect: () => ctx.openDialog({ kind: "reset", oid: row.oid, label, branch: head }),
     },
     "separator",
+    {
+      command: "commit.compareWorktree",
+      label: "Compare with working tree",
+      onSelect: () => ctx.compare(commit, null),
+    },
+    isHead
+      ? null
+      : {
+          command: "commit.compareHead",
+          label: "Compare with " + (head ?? "HEAD"),
+          onSelect: () => ctx.compare(commit, { rev: "HEAD", label: head ?? "HEAD" }),
+        },
+    "separator",
     copy(row.oid),
   ];
   return items.filter((i): i is MenuItem => i !== null);
+}
+
+export function compareSide(ref: BranchRef): CompareSide {
+  return {
+    rev: ref.fullName,
+    label: ref.fullName.startsWith("refs/remotes/") ? remoteName(ref.fullName) : ref.name,
+  };
 }
 
 /** Menu for a branch or tag in the sidebar. */
 export function refMenu(ctx: ActionContext, section: RefSection, ref: BranchRef): MenuItem[] {
   const head = ctx.refs?.headBranch ?? null;
   const at = { start: ref.target, label: ref.name };
+  const side = compareSide(ref);
   const common: MenuItem[] = [
+    { label: "Compare with working tree", onSelect: () => ctx.compare(side, null) },
+    "separator",
     {
       label: "Create branch here…",
       onSelect: () => ctx.openDialog({ kind: "createBranch", ...at }),
@@ -625,6 +651,24 @@ export function refMenu(ctx: ActionContext, section: RefSection, ref: BranchRef)
     },
   ];
 
+  if (section !== "local" || ref.name !== head) {
+    const current = { rev: "HEAD", label: head ?? "HEAD" };
+    common.unshift({
+      label: "Compare with " + current.label,
+      onSelect: () => ctx.compare(current, side),
+    });
+  } else if (ref.upstream && !ref.upstream.gone) {
+    const label = ref.upstream.name;
+    const rev =
+      ctx.refs?.remote.find((r) => remoteName(r.fullName) === label)?.fullName ??
+      ctx.refs?.local.find((r) => r.name === label)?.fullName ??
+      (label.startsWith("remotes/") || label.startsWith("heads/") ? "refs/" : "refs/remotes/") +
+        label;
+    common.unshift({
+      label: "Compare with " + label,
+      onSelect: () => ctx.compare({ rev, label }, side),
+    });
+  }
   if (section === "local") {
     const isHead = ref.name === head;
     const worktree = worktreeOf(ctx, ref.name);

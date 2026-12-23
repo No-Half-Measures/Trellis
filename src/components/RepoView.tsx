@@ -68,6 +68,8 @@ import type {
 import { useAsync } from "../lib/useAsync";
 import { useCommitStatuses } from "../lib/useCommitStatuses";
 import { useRefresh } from "../lib/useRefresh";
+import { useComparison, type Compare } from "../lib/useComparison";
+import { ComparePanel } from "./ComparePanel";
 import { CommitPanel } from "./CommitPanel";
 import { ContextMenu, type MenuState } from "./ContextMenu";
 import { FileView, OpenFile } from "./FileView";
@@ -182,6 +184,24 @@ export function RepoView(props: Props) {
   const refsKey = reload === null ? null : `${id}:${reload}`;
   const workKey = workTick === null ? null : `${id}:${workTick}`;
   const repoKey = refsKey && workKey && `${refsKey}:${workTick}`;
+
+  const [compare, setCompare] = useState<Compare | null>(null);
+  const fromInput = useRef<HTMLInputElement>(null);
+  const result = useComparison(id, compare, refsKey, repoKey);
+  const ends = result.data && [result.data.from, result.data.to];
+  const anchor = wip ? null : selected?.oid;
+  const keepFrom =
+    ends && anchor !== undefined && !ends.includes(anchor) ? compare?.from : undefined;
+  if (
+    file?.comparison &&
+    (file.comparison.base !== result.data?.base || file.comparison.to !== result.data?.to)
+  )
+    setFile(null);
+  const changeCompare = (next: Compare | null) => {
+    setCompare(next);
+    setFile(null);
+    setWorkFile(null);
+  };
   const graph = useAsync<GraphSummary>(
     refsKey && `${refsKey}:${JSON.stringify(options)}`,
     () => commands.loadGraph(id, options),
@@ -347,6 +367,7 @@ export function RepoView(props: Props) {
   };
 
   const actions: ActionContext = {
+    compare: (from, to) => changeCompare({ from, to, sinceSplit: false }),
     sessionId: id,
     refs: refs.data,
     run,
@@ -432,12 +453,14 @@ export function RepoView(props: Props) {
   };
 
   const selectWip = () => {
+    setCompare(null);
     setWip(true);
     setSelected(null);
     setFile(null);
   };
 
-  const jumpToRow = (row: number, oid: string) => {
+  const jumpToRow = (row: number, oid: string, automatic = false) => {
+    if (!automatic && compare) changeCompare(null);
     setWip(false);
     setWorkFile(null);
     setSelected({ row, oid });
@@ -471,7 +494,7 @@ export function RepoView(props: Props) {
       });
     } else if (data.headRow !== null) {
       commands.graphRows(id, data.headRow, 1).then(([row]) => {
-        if (live && row) jumpToRow(row.row, row.oid);
+        if (live && row) jumpToRow(row.row, row.oid, true);
       });
     }
     return () => {
@@ -508,19 +531,23 @@ export function RepoView(props: Props) {
   };
 
   useEffect(() => {
-    if (!active || !(file || workFile)) return;
+    if (!active || !(file || workFile || compare)) return;
     const onKey = (e: KeyboardEvent) => {
       if (
         e.key !== "Escape" ||
+        (e.target instanceof HTMLInputElement &&
+          e.target.type === "text" &&
+          e.target.closest(".compare-panel")) ||
         document.querySelector(".modal-backdrop, .context-menu, :popover-open")
       )
         return;
+      if (!file && !workFile) setCompare(null);
       setFile(null);
       setWorkFile(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, file, workFile]);
+  }, [active, file, workFile, compare]);
 
   const onSearchKey = (e: ReactKeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter") {
@@ -724,6 +751,15 @@ export function RepoView(props: Props) {
     };
   };
 
+  const listProps = {
+    tree: fileLayout === "tree",
+    onToggleTree: toggleFileTree,
+    run,
+    onSettings: props.onSettings,
+    sessionId: id,
+    root: repo.path,
+    onMenu: setMenu,
+  };
   const selectedMenu = selectedCommit.data ? commitMenu(actions, selectedCommit.data) : [];
 
   const fileItems = (): PaletteItem[] => {
@@ -802,6 +838,15 @@ export function RepoView(props: Props) {
       return {
         ...repoCommands,
         ...selected,
+        "repo.compare": {
+          run: () => {
+            actions.compare({ rev: "HEAD", label: refs.data?.headBranch ?? "HEAD" }, null);
+            requestAnimationFrame(() => {
+              fromInput.current?.focus();
+              fromInput.current?.select();
+            });
+          },
+        },
         "repo.search": {
           run: () => {
             searchInput.current?.focus();
@@ -809,7 +854,9 @@ export function RepoView(props: Props) {
           },
         },
         // From elsewhere, show what would be committed first.
-        "changes.commit": write(status.data, () => (wip ? draft.current?.commit() : selectWip())),
+        "changes.commit": write(status.data, () =>
+          wip && !compare ? draft.current?.commit() : selectWip(),
+        ),
         "changes.amend": write(status.data && refs.data?.headOid, () => {
           selectWip();
           draft.current?.toggleAmend();
@@ -1145,6 +1192,7 @@ export function RepoView(props: Props) {
         )}
         {file && (
           <FileView
+            workTick={workTick ?? 0}
             sessionId={id}
             file={file}
             onMode={(mode) => setFile({ ...file, mode })}
@@ -1166,7 +1214,20 @@ export function RepoView(props: Props) {
               sessionId={id}
               summary={graph.data}
               selectedRow={selected?.row ?? null}
-              onSelect={(row: GraphRow) => {
+              ends={ends}
+              onSelect={(row, modified) => {
+                if (modified && keepFrom)
+                  return actions.compare(keepFrom, { rev: row.oid, label: shortOid(row.oid) });
+                if (modified && wip)
+                  return actions.compare({ rev: row.oid, label: shortOid(row.oid) }, null);
+                if (modified && selected && row.oid !== selected.oid) {
+                  const [from, to] = row.row > selected.row ? [row, selected] : [selected, row];
+                  return actions.compare(
+                    { rev: from.oid, label: shortOid(from.oid) },
+                    { rev: to.oid, label: shortOid(to.oid) },
+                  );
+                }
+                setCompare(null);
                 setWip(false);
                 setWorkFile(null);
                 setSelected({ row: row.row, oid: row.oid });
@@ -1175,7 +1236,15 @@ export function RepoView(props: Props) {
               scrollTo={scrollTo}
               wip={changes > 0 ? { changes } : null}
               wipSelected={wip}
-              onSelectWip={selectWip}
+              onSelectWip={(modified) => {
+                if (modified && keepFrom) return actions.compare(keepFrom, null);
+                if (modified && selected)
+                  return actions.compare(
+                    { rev: selected.oid, label: shortOid(selected.oid) },
+                    null,
+                  );
+                selectWip();
+              }}
               onRowMenu={(row, x, y) => setMenu({ x, y, items: commitMenu(actions, row) })}
               onDrop={onDrop}
               statuses={statuses}
@@ -1197,7 +1266,7 @@ export function RepoView(props: Props) {
       <aside className="details" aria-label="Details">
         {status.data && (
           // Stays mounted while hidden so a commit message draft survives.
-          <div className="details-wip" style={{ display: wip ? undefined : "none" }}>
+          <div className="details-wip" style={{ display: wip && !compare ? undefined : "none" }}>
             <WorkingPanel
               tree={fileLayout === "tree"}
               onToggleTree={toggleFileTree}
@@ -1228,6 +1297,7 @@ export function RepoView(props: Props) {
                 setWorkFile(next);
               }}
               onCommitted={(oid) => {
+                setCompare(null);
                 setWip(false);
                 setFile(null);
                 setWorkFile(null);
@@ -1236,17 +1306,32 @@ export function RepoView(props: Props) {
             />
           </div>
         )}
-        {status.error && wip && <p className="error">{status.error}</p>}
-        {wip ? null : selected ? (
+        {status.error && wip && !compare && <p className="error">{status.error}</p>}
+        {compare ? (
+          <ComparePanel
+            {...listProps}
+            compare={compare}
+            result={result}
+            refs={refs.data}
+            fromInput={fromInput}
+            onChange={changeCompare}
+            openPath={file?.path ?? null}
+            onOpenFile={(f, mode) => {
+              if (!result.data) return;
+              const { base, to } = result.data;
+              setFile({
+                oid: to ?? base,
+                path: f.path,
+                oldPath: f.oldPath,
+                mode,
+                comparison: { base, to },
+              });
+            }}
+          />
+        ) : wip ? null : selected ? (
           <CommitPanel
-            tree={fileLayout === "tree"}
-            onToggleTree={toggleFileTree}
+            {...listProps}
             key={selected.oid}
-            run={run}
-            onSettings={props.onSettings}
-            sessionId={id}
-            root={repo.path}
-            onMenu={setMenu}
             oid={selected.oid}
             refs={(["local", "remote", "tags"] as const)
               .flatMap((kind) =>

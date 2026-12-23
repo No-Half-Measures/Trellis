@@ -7,6 +7,15 @@ Select a commit to see its message, author and files. Click a file for its
 diff, or choose **History** or **Blame** next to it.
 Use **Filter files** to find a path, or **Show as a tree** to browse by folder.
 
+## Compare
+
+Select a commit, then hold `Ctrl` and click a second commit or the **// WIP**
+row to compare them. Right-click a commit, branch or tag for more options.
+
+Enter any branch, tag or SHA in **From** or **To**. Choose **Only changes
+since they split** to hide changes made only in **From** after the two
+histories diverged.
+
 ## Show less
 
 - Use **Graph visibility** in the toolbar to show or hide remotes, tags and

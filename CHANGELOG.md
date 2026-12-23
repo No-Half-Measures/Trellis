@@ -5,6 +5,9 @@ release and of the update notice in the app.
 
 ## Unreleased
 
+You can now compare any two commits or branches, or compare one with your
+uncommitted changes.
+
 The staging view now shows syntax colors and highlights changed words.
 
 Trellis now keeps unfinished commit messages when you close the tab or the app.

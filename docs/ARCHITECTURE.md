@@ -81,9 +81,10 @@ behind a trait, so `gix` status can replace it once benchmarks favor it.
   running app, which shows a dialog and sends back the answer or the edited
   text. Cancelling makes the helper exit 1, so git abandons the step. Git
   Credential Manager, when configured, still answers first with its own UI.
-  Identical requests that are pending at the same time share one dialog
-  (two fetches from one host; some antivirus sandboxes run a twin of the
-  helper). Background fetches pass no helper and set
+  Identical pending requests share one dialog. Some antivirus products run
+  a sandboxed helper first, so the app keeps an abandoned editor open for
+  two seconds and reuses recent edit answers when the purpose, content and
+  file modification time match. Background fetches pass no helper and set
   `GCM_INTERACTIVE=never`, so they fail instead of prompting.
 
 ## RepoSession

@@ -5,7 +5,7 @@ import { loadPref, relativeTime, savePref, shortOid } from "../lib/format";
 import { listKeys } from "../lib/listKeys";
 import type { Blame, FileHistoryEntry } from "../lib/types";
 import { useAsync } from "../lib/useAsync";
-import type { FileMode } from "./CommitPanel";
+import type { FileMode } from "./ChangedFiles";
 import { BlobView, DiffLayout, DiffView } from "./DiffView";
 
 export interface OpenFile {
@@ -13,11 +13,13 @@ export interface OpenFile {
   path: string;
   oldPath: string | null;
   mode: FileMode;
+  comparison?: { base: string; to: string | null };
 }
 
 interface Props {
   sessionId: number;
   file: OpenFile;
+  workTick: number;
   onMode: (mode: FileMode) => void;
   onClose: () => void;
   onSelectOid: (oid: string) => void;
@@ -31,7 +33,8 @@ const MODES: [FileMode, string][] = [
 ];
 const LAYOUTS = ["split", "unified"] as const;
 
-export function FileView({ sessionId, file, onMode, onClose, onSelectOid }: Props) {
+export function FileView({ sessionId, file, workTick, onMode, onClose, onSelectOid }: Props) {
+  const { comparison } = file;
   const [layout, setLayout] = useState<DiffLayout>(() => loadPref("diffLayout", "split", LAYOUTS));
   const changeLayout = (l: DiffLayout) => {
     setLayout(l);
@@ -46,15 +49,25 @@ export function FileView({ sessionId, file, onMode, onClose, onSelectOid }: Prop
         </button>
         <span className="file-title" title={file.path}>
           {file.path}
-          <code className="muted"> @ {shortOid(file.oid)}</code>
+          <code className="muted">
+            {" "}
+            @{" "}
+            {comparison
+              ? shortOid(comparison.base) +
+                " → " +
+                (comparison.to ? shortOid(comparison.to) : "working tree")
+              : shortOid(file.oid)}
+          </code>
         </span>
-        <span className="segmented">
-          {MODES.map(([m, label]) => (
-            <button key={m} aria-pressed={file.mode === m} onClick={() => onMode(m)}>
-              {label}
-            </button>
-          ))}
-        </span>
+        {comparison?.to !== null && (
+          <span className="segmented">
+            {MODES.map(([m, label]) => (
+              <button key={m} aria-pressed={file.mode === m} onClick={() => onMode(m)}>
+                {label}
+              </button>
+            ))}
+          </span>
+        )}
         {(file.mode === "diff" || file.mode === "history") && (
           <span className="segmented">
             {LAYOUTS.map((l) => (
@@ -68,6 +81,8 @@ export function FileView({ sessionId, file, onMode, onClose, onSelectOid }: Prop
       <div className="file-body">
         {file.mode === "diff" && (
           <Diff
+            comparison={comparison}
+            workTick={workTick}
             sessionId={sessionId}
             oid={file.oid}
             path={file.path}
@@ -93,15 +108,23 @@ export function FileView({ sessionId, file, onMode, onClose, onSelectOid }: Prop
 }
 
 function Diff(props: {
+  comparison?: OpenFile["comparison"];
+  workTick?: number;
   sessionId: number;
   oid: string;
   path: string;
   oldPath: string | null;
   layout: DiffLayout;
 }) {
-  const { sessionId, oid, path, oldPath, layout } = props;
-  const { data, error } = useAsync(`${sessionId}:${oid}:${path}:${oldPath}`, () =>
-    commands.fileDiff(sessionId, oid, path, oldPath),
+  const { sessionId, oid, path, oldPath, layout, comparison, workTick } = props;
+  const group = JSON.stringify([sessionId, oid, path, oldPath, comparison]);
+  const { data, error } = useAsync(
+    comparison?.to === null ? group + workTick : group,
+    () =>
+      comparison
+        ? commands.compareFile(sessionId, comparison.base, comparison.to, path, oldPath)
+        : commands.fileDiff(sessionId, oid, path, oldPath),
+    group,
   );
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="hint">Loading…</p>;

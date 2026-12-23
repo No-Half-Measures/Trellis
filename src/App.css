@@ -828,6 +828,11 @@ pre.error {
   background: var(--hover);
 }
 
+.graph-row.compared {
+  box-shadow: inset 2px 0 var(--accent);
+  background: color-mix(in srgb, var(--select) 55%, transparent);
+}
+
 .graph-row.selected {
   box-shadow: inset 3px 0 var(--accent);
   background: var(--select);
@@ -963,6 +968,39 @@ pre.error {
 .commit-panel {
   padding: 12px 14px;
   overflow-wrap: anywhere;
+}
+
+.compare-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.compare-heading h3 {
+  margin: 0;
+}
+
+.compare-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.compare-side {
+  display: grid;
+  grid-column: 1;
+  grid-template-columns: 36px minmax(0, 1fr);
+  white-space: nowrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.compare-fields button {
+  grid-column: 2;
+  grid-row: 1 / 3;
 }
 
 .commit-sha {
@@ -1165,8 +1203,8 @@ pre.error {
   color: var(--deleted);
 }
 
-.file-list li:hover .line-stats,
-.file-list li:focus-within .line-stats {
+.file-list li:has(.file-actions):hover .line-stats,
+.file-list li:has(.file-actions):focus-within .line-stats {
   display: none;
 }
 
@@ -2286,6 +2324,7 @@ button.danger-button {
   }
 
   .selected,
+  .compared,
   .tab.active,
   .diff-line.picked,
   [aria-pressed="true"],

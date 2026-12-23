@@ -11,8 +11,6 @@ Everything planned for it is built.
 
 ## After that
 
-- [ ] **Compare** any two commits or branches, or one with the working tree
-      (M–L).
 - [ ] **Quick history edits** (M): select commits in the graph to squash them,
       or right-click one to reword, drop or fix it up. Includes autosquash, and
       drag and single-key actions in the interactive rebase list.
@@ -23,7 +21,7 @@ Everything planned for it is built.
 - [ ] **Switch branches with uncommitted changes** (M–L): offer to bring the
       changes along or stash them. Offer the same for pull and rebase.
 - [ ] **Pull request details** (L): read the description, commits, files and
-      comments. Reviewing and merging come later. Needs Compare first.
+      comments. Reviewing and merging come later.
 
 ## Smaller additions
 

@@ -51,7 +51,8 @@ interface Props {
   sessionId: number;
   summary: GraphSummary;
   selectedRow: number | null;
-  onSelect: (row: GraphRow) => void;
+  ends?: (string | null)[];
+  onSelect: (row: GraphRow, compare?: boolean) => void;
   /** Rows matching the current search; others are dimmed. */
   highlight: Set<number> | null;
   /** Scroll request; `n` changes to repeat a request for the same row. */
@@ -59,7 +60,7 @@ interface Props {
   /** Uncommitted changes, shown as a row above everything; `null` when clean. */
   wip: { changes: number } | null;
   wipSelected: boolean;
-  onSelectWip: () => void;
+  onSelectWip: (compare?: boolean) => void;
   /** Right-click on a commit row, at viewport position (x, y). */
   onRowMenu: (row: GraphRow, x: number, y: number) => void;
   /** A branch or commit was dropped on a row's local branch. */
@@ -74,6 +75,10 @@ interface Props {
 export function Graph(props: Props) {
   const { sessionId, selectedRow, onSelect, highlight, scrollTo } = props;
   const { wip, wipSelected, onSelectWip, onRowMenu, onDrop } = props;
+  const { ends } = props;
+  const markWip = wipSelected && (!ends || ends.includes(null));
+  const markSelected = (row: GraphRow) =>
+    row.row === selectedRow && (!ends || ends.includes(row.oid));
   const { statuses, onOpenStatus, onVisible } = props;
   const scrollRef = useRef<HTMLDivElement>(null);
   const listId = useId();
@@ -228,7 +233,7 @@ export function Graph(props: Props) {
       ctx.fill();
       ctx.stroke();
       ctx.setLineDash([]);
-      if (wipSelected) {
+      if (markWip) {
         ctx.beginPath();
         ctx.arc(wx, wy, 9, 0, Math.PI * 2);
         ctx.stroke();
@@ -283,7 +288,7 @@ export function Graph(props: Props) {
         ctx.fill();
         ctx.stroke();
       }
-      if (row.row === selectedRow) {
+      if (markSelected(row)) {
         ctx.strokeStyle = color;
         ctx.beginPath();
         ctx.arc(nx, mid, 9, 0, Math.PI * 2);
@@ -380,18 +385,20 @@ export function Graph(props: Props) {
         <div style={{ height: virt.getTotalSize(), marginTop: -viewH, position: "relative" }}>
           {items.map((item) => {
             if (item.index < off) {
+              const compared = !wipSelected && ends?.includes(null);
               return (
                 <div
                   key="wip"
                   id={`${listId}-wip`}
                   role="option"
                   aria-selected={wipSelected}
-                  className={`graph-row wip-row${wipSelected ? " selected" : ""}`}
+                  aria-description={compared ? "Compared" : undefined}
+                  className={`graph-row wip-row${markWip ? " selected" : compared ? " compared" : ""}`}
                   style={{
                     transform: `translateY(${item.start}px)`,
                     gridTemplateColumns: columns(graphW),
                   }}
-                  onClick={onSelectWip}
+                  onClick={(e) => onSelectWip(e.ctrlKey || e.metaKey)}
                 >
                   <span />
                   <span />
@@ -407,6 +414,7 @@ export function Graph(props: Props) {
             }
             const index = item.index - off;
             const row = rowAt(index);
+            const compared = row && index !== selectedRow && ends?.includes(row.oid);
             const dim = highlight !== null && !highlight.has(index);
             const local = row?.refs.filter((r) => r.kind === "local") ?? [];
             const target = local.find((r) => r.isHead) ?? local[0];
@@ -416,6 +424,7 @@ export function Graph(props: Props) {
                 id={`${listId}-${index}`}
                 role="option"
                 aria-selected={index === selectedRow}
+                aria-description={compared ? "Compared" : undefined}
                 aria-setsize={total + off}
                 aria-posinset={item.index + 1}
                 aria-label={row && rowLabel(row, statuses.get(row.oid))}
@@ -428,12 +437,12 @@ export function Graph(props: Props) {
                       onDrop(drag, { kind: "branch", name: target.name }, x, y),
                     )
                   : {})}
-                className={`graph-row${index === selectedRow ? " selected" : ""}${dim ? " dim" : ""}`}
+                className={`graph-row${row && markSelected(row) ? " selected" : compared ? " compared" : ""}${dim ? " dim" : ""}`}
                 style={{
                   transform: `translateY(${item.start}px)`,
                   gridTemplateColumns: columns(graphW),
                 }}
-                onClick={() => row && onSelect(row)}
+                onClick={(e) => row && onSelect(row, e.ctrlKey || e.metaKey)}
                 onContextMenu={(e) => {
                   if (!row) return;
                   e.preventDefault();

@@ -29,7 +29,12 @@ Discarded changes can be brought back with [Undo](./undo).
 Write a summary and press `Ctrl+Enter`. The number next to the summary counts
 down from 50 characters.
 
+Trellis keeps your unfinished message for each repository when you close the
+tab or Trellis.
+
 - **Amend** replaces the previous commit and starts with its message.
+  If the latest commit has changed since you turned on **Amend**, Trellis
+  switches it off.
 - **Sign off** adds a `Signed-off-by` line.
 
 Your Git hooks run as usual, and their output is shown.

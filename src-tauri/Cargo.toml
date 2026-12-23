@@ -24,7 +24,7 @@ tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
 specta-typescript = "=0.0.15"
 specta.workspace = true
 tauri-plugin-dialog = "2.9"
-tokio = { version = "1", features = ["io-util", "macros", "net", "sync"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "sync", "time"] }
 keyring = "4.2"
 tauri-plugin-opener = "2"
 tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls", "system-proxy"] }

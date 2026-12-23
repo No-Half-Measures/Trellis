@@ -27,6 +27,9 @@ You can right-click a file in your changes or in a commit to see its history,
 check blame, copy its path, open the current version in your editor or show
 it in Explorer.
 
+Fixed the interactive rebase list and the message editor opening twice,
+which could lose your changes, when an antivirus such as Avast checks Trellis.
+
 ## 1.3.0
 
 You can select several changed files at once with Ctrl+click or Shift+click,

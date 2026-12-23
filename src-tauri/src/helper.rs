@@ -16,7 +16,7 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
@@ -29,6 +29,7 @@ const TOKEN_ENV: &str = "TRELLIS_HELPER_TOKEN";
 const EDIT_FLAG: &str = "--trellis-edit";
 /// Longest request the server reads; todo lists and messages are small.
 const MAX_REQUEST: u64 = 16 * 1024 * 1024;
+const EDIT_GRACE: Duration = Duration::from_secs(2);
 
 #[derive(Serialize, Deserialize)]
 struct Request {
@@ -46,6 +47,7 @@ enum Ask {
     Edit {
         purpose: EditPurpose,
         content: String,
+        modified: Option<SystemTime>,
     },
 }
 
@@ -104,7 +106,13 @@ fn edit(pipe: &OsStr, token: &str, path: &Path) -> io::Result<()> {
     } else {
         EditPurpose::Message
     };
-    match ask(pipe, token, Ask::Edit { purpose, content })? {
+    let modified = path.metadata().and_then(|m| m.modified()).ok();
+    let request = Ask::Edit {
+        purpose,
+        content,
+        modified,
+    };
+    match ask(pipe, token, request)? {
         Some(text) => std::fs::write(path, text),
         None => Err(io::ErrorKind::Interrupted.into()),
     }
@@ -221,6 +229,7 @@ type Answer = Option<Option<String>>;
 struct Pending {
     ask: Ask,
     waiters: usize,
+    close_at: Option<Instant>,
     answer: watch::Sender<Answer>,
 }
 
@@ -271,8 +280,20 @@ impl HelperServer {
 
     /// Answers request `id`; `None` cancels it.
     pub fn reply(&self, id: u32, answer: Option<String>) {
-        if let Some(p) = self.pending.lock().expect("helper lock").remove(&id) {
+        let mut pending = self.pending.lock().expect("helper lock");
+        if let Some(p) = pending.get(&id) {
             p.answer.send_replace(Some(answer));
+            // Git rewrites the file for each edit. Without a timestamp we
+            // can't distinguish a retry from a new edit. Never cache prompts.
+            if !matches!(
+                p.ask,
+                Ask::Edit {
+                    modified: Some(_),
+                    ..
+                }
+            ) {
+                pending.remove(&id);
+            }
         }
     }
 
@@ -312,37 +333,55 @@ impl HelperServer {
         });
     }
 
-    /// Registers a waiter for `ask`. An identical request that is still
-    /// unanswered is shared rather than shown twice: two fetches from the same
-    /// host want the same password, and some antivirus products run a
-    /// sandboxed copy of the helper alongside the real one.
+    /// Identical requests share a dialog. A repeated edit can also reuse
+    /// a recent answer if antivirus ran a sandboxed helper before the real one.
     fn wait_for(&self, ask: &Ask) -> (u32, watch::Receiver<Answer>, bool) {
         let mut pending = self.pending.lock().expect("helper lock");
         if let Some((&id, p)) = pending.iter_mut().find(|(_, p)| p.ask == *ask) {
             p.waiters += 1;
+            p.close_at = None;
             return (id, p.answer.subscribe(), false);
         }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        pending.retain(|old, p| id.wrapping_sub(*old) < 16 || p.answer.borrow().is_none());
         let (answer, rx) = watch::channel(None);
         pending.insert(
             id,
             Pending {
                 ask: ask.clone(),
                 waiters: 1,
+                close_at: None,
                 answer,
             },
         );
         (id, rx, true)
     }
 
-    /// A waiter went away; returns whether it was the last one.
+    /// Returns whether the last waiter left an unanswered request.
     fn leave(&self, id: u32) -> bool {
         let mut pending = self.pending.lock().expect("helper lock");
         let Some(p) = pending.get_mut(&id) else {
             return false;
         };
         p.waiters -= 1;
-        if p.waiters > 0 {
+        if p.waiters > 0 || p.answer.borrow().is_some() {
+            return false;
+        }
+        if matches!(p.ask, Ask::Edit { .. }) {
+            p.close_at = Some(Instant::now() + EDIT_GRACE);
+        } else {
+            pending.remove(&id);
+        }
+        true
+    }
+
+    fn expire_edit(&self, id: u32, now: Instant) -> bool {
+        let mut pending = self.pending.lock().expect("helper lock");
+        let Some(p) = pending.get(&id) else {
+            return false;
+        };
+        // A replacement helper may have joined and left again.
+        if p.close_at.is_none_or(|deadline| deadline > now) || p.answer.borrow().is_some() {
             return false;
         }
         pending.remove(&id);
@@ -364,6 +403,7 @@ impl HelperServer {
         }
 
         let (id, mut rx, new) = self.wait_for(&request.ask);
+        let editing = matches!(request.ask, Ask::Edit { .. });
         if new {
             on_event(match request.ask {
                 Ask::Prompt { prompt } => HelperEvent::Prompt(AskpassPrompt {
@@ -371,7 +411,9 @@ impl HelperServer {
                     kind: prompt_kind(&prompt),
                     prompt,
                 }),
-                Ask::Edit { purpose, content } => HelperEvent::Edit(EditRequest {
+                Ask::Edit {
+                    purpose, content, ..
+                } => HelperEvent::Edit(EditRequest {
                     id,
                     purpose,
                     content,
@@ -380,15 +422,23 @@ impl HelperServer {
         }
         let answer = tokio::select! {
             answer = rx.wait_for(Option::is_some) => {
-                answer.ok().and_then(|a| a.clone()).flatten()
+                answer.ok().and_then(|a| a.clone())
             }
             // The helper sends nothing more, so a read only finishes when it exits.
-            _ = reader.read_u8() => {
-                if self.leave(id) {
-                    on_event(HelperEvent::Closed(HelperClosed { id }));
-                }
+            _ = reader.read_u8() => None,
+        };
+        let Some(answer) = answer else {
+            if !self.leave(id) {
                 return;
             }
+            if editing {
+                tokio::time::sleep(EDIT_GRACE).await;
+                if !self.expire_edit(id, Instant::now()) {
+                    return;
+                }
+            }
+            on_event(HelperEvent::Closed(HelperClosed { id }));
+            return;
         };
         let Ok(mut reply) = serde_json::to_string(&Reply { answer }) else {
             return;
@@ -427,6 +477,95 @@ mod tests {
         Ask::Prompt {
             prompt: text.into(),
         }
+    }
+
+    fn edit_request(modified: Option<SystemTime>) -> Ask {
+        Ask::Edit {
+            purpose: EditPurpose::Todo,
+            content: "pick abc subject".into(),
+            modified,
+        }
+    }
+
+    #[test]
+    fn repeated_edit_reuses_answer_or_cancellation() {
+        for answer in [Some("edited".into()), None] {
+            let server = HelperServer::new();
+            let ask = edit_request(Some(SystemTime::UNIX_EPOCH));
+            let (id, _, _) = server.wait_for(&ask);
+            server.reply(id, answer.clone());
+            assert!(!server.leave(id));
+            let (again, rx, new) = server.wait_for(&ask);
+            assert_eq!((again, new), (id, false));
+            assert_eq!(*rx.borrow(), Some(answer));
+        }
+    }
+
+    #[test]
+    fn new_or_missing_modification_time_requires_another_answer() {
+        let server = HelperServer::new();
+        let time = SystemTime::UNIX_EPOCH;
+        let (id, _, _) = server.wait_for(&edit_request(Some(time)));
+        server.reply(id, Some("edited".into()));
+        let rewritten = edit_request(Some(time + Duration::from_secs(1)));
+        assert!(server.wait_for(&rewritten).2);
+
+        let unknown = edit_request(None);
+        let (id, _, _) = server.wait_for(&unknown);
+        server.reply(id, Some("edited".into()));
+        assert!(server.wait_for(&unknown).2);
+    }
+
+    #[test]
+    fn replacement_helper_keeps_the_editor_open() {
+        let server = HelperServer::new();
+        let ask = edit_request(Some(SystemTime::UNIX_EPOCH));
+        let (id, _, _) = server.wait_for(&ask);
+        assert!(server.leave(id));
+        let (again, _, new) = server.wait_for(&ask);
+        assert_eq!((again, new), (id, false));
+        assert!(!server.expire_edit(id, Instant::now() + EDIT_GRACE));
+    }
+
+    #[test]
+    fn abandoned_edit_closes_once_after_grace() {
+        let server = HelperServer::new();
+        let (id, _, _) = server.wait_for(&edit_request(None));
+        let before = Instant::now();
+        assert!(server.leave(id));
+        assert!(!server.expire_edit(id, before + EDIT_GRACE / 2));
+        let after = Instant::now() + EDIT_GRACE;
+        assert!(server.expire_edit(id, after));
+        assert!(!server.expire_edit(id, after));
+    }
+
+    #[test]
+    fn answer_during_grace_survives_expiry() {
+        let server = HelperServer::new();
+        let ask = edit_request(Some(SystemTime::UNIX_EPOCH));
+        let (id, _, _) = server.wait_for(&ask);
+        assert!(server.leave(id));
+        server.reply(id, Some("edited".into()));
+        assert!(!server.expire_edit(id, Instant::now() + EDIT_GRACE));
+        let (_, rx, new) = server.wait_for(&ask);
+        assert!(!new);
+        assert_eq!(*rx.borrow(), Some(Some("edited".into())));
+    }
+
+    #[test]
+    fn only_old_answered_edits_are_dropped() {
+        let server = HelperServer::new();
+        let open = edit_request(None);
+        let (id, _, _) = server.wait_for(&open);
+        let answered = edit_request(Some(SystemTime::UNIX_EPOCH));
+        let (old, _, _) = server.wait_for(&answered);
+        server.reply(old, None);
+        for i in 1..=16 {
+            server.wait_for(&prompt(&i.to_string()));
+        }
+        assert!(server.wait_for(&answered).2);
+        let (again, _, new) = server.wait_for(&open);
+        assert_eq!((again, new), (id, false));
     }
 
     #[test]

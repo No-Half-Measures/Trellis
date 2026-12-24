@@ -3,6 +3,11 @@
 Each version has a section named after it, which becomes the text of its
 release and of the update notice in the app.
 
+## 1.4.1-rc.1
+
+A test build of the new release process. There are no changes to the app since
+1.4.0, so there is no need to install it.
+
 ## 1.4.0
 
 You can now edit a commit's message, squash or drop commits, and add staged

@@ -7,10 +7,13 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
+  check:
+    uses: ./.github/workflows/ci.yml
+
+  build:
     runs-on: windows-latest
     env:
       RELEASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases
@@ -27,9 +30,13 @@ jobs:
       - name: Check the version
         run: node scripts/release.mjs check $env:GITHUB_REF_NAME
 
-      - run: npm ci
+      # Filled by release-cache.yml on main.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release
+          save-if: false
 
-      - run: cargo test --workspace
+      - run: npm ci
 
       - run: node scripts/release.mjs config
 
@@ -46,18 +53,42 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
 
-      - name: Create the draft release
+      - name: Write the update manifest and release notes
         shell: bash
         run: |
-          set -euo pipefail
           node scripts/release.mjs manifest
           node scripts/release.mjs notes
-          cd target/release/bundle/nsis
+          mv notes.md target/release/bundle/nsis
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: |
+            target/release/bundle/nsis/*-setup.exe
+            target/release/bundle/nsis/latest.json
+            target/release/bundle/nsis/SHA256SUMS
+            target/release/bundle/nsis/notes.md
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+
+      - name: Create the draft release
+        run: |
           flags=()
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
             "${flags[@]}" \
-            --title "Trellis ${GITHUB_REF_NAME#v}" --notes-file "$GITHUB_WORKSPACE/notes.md" \
+            --title "Trellis ${GITHUB_REF_NAME#v}" --notes-file notes.md \
             *_"${GITHUB_REF_NAME#v}"_x64-setup.exe latest.json SHA256SUMS
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

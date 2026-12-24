@@ -1,0 +1,38 @@
+# Compiles the release dependencies on main so tag builds can reuse them.
+# A cache saved by a tag is invisible to later tags; one from main is not.
+name: Release cache
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-cache
+
+jobs:
+  warm:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - id: cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release
+
+      - uses: actions/setup-node@v7
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          node-version: 24
+
+      - run: npm ci
+        if: steps.cache.outputs.cache-hit != 'true'
+
+      # Use the release command so the dependencies get the same flags.
+      - run: npx tauri build --no-bundle
+        if: steps.cache.outputs.cache-hit != 'true'

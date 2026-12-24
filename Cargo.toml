@@ -26,3 +26,7 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# The app crate is mostly glue, and one unit made it the slowest part of a release.
+[profile.release.package.trellis]
+codegen-units = 16
